@@ -23,11 +23,13 @@ const uses = (o: Offer, k: DocKind) => o.documents.includes(k) || flat(o.criteri
 /** Ce que le candidat n'a pas : inutile de lui en demander la preuve. */
 const lacks = (k: DocKind, p: Profile) => (k === 'qualification' && !p.types?.length) || (k === 'mcc' && p.mcc === 'none') || (k === 'uprt' && p.uprt === false) || (k === 'atpl' && p.atplTheory === false) || (k === 'diplome' && p.education === 'none')
 
-/** Ne propose que les pièces qui servent à une offre ouverte à ce profil. Le rapport d'école, par exemple, n'a de sens qu'en sortie de formation. */
+/** Pièces que presque toutes les compagnies lisent, puis celles qui prouvent un critère courant. Tout le reste se demande offre par offre. */
+const BASE: DocKind[] = ['cv', 'lettre', 'licence', 'medical', 'carnet'], COMMON: DocKind[] = ['atpl', 'mcc', 'uprt', 'anglais', 'qualification'], MANY = 5
+/** La liste générale reste courte : un rapport d'école ou un casier, demandé par une ou deux compagnies, n'apparaît que sur leur offre. */
 export function checklist(p: Profile, offers: Offer[], docs: Doc[]): Sections {
-  const open = offers.filter(o => o.status !== 'fermee' && evaluate(o, p).state !== 'ineligible'), junior = p.totalHours === null || p.totalHours < 500
+  const open = offers.filter(o => o.status !== 'fermee' && evaluate(o, p).state !== 'ineligible')
   const slots = (Object.keys(HINT) as Exclude<DocKind, 'autre'>[]).map(kind => ({ kind, hint: HINT[kind], n: open.filter(o => uses(o, kind)).length }))
-  const base: DocKind[] = ['cv', 'lettre', 'licence', 'medical', 'carnet'], shown = (s: Slot) => base.includes(s.kind) || (s.n > 0 && !lacks(s.kind, p) && (s.kind !== 'ecole' || junior))
+  const shown = (s: Slot) => BASE.includes(s.kind) || (COMMON.includes(s.kind) && s.n >= MANY && !lacks(s.kind, p))
   return { main: slots.filter(shown), kept: slots.filter(s => !shown(s) && docs.some(d => d.kind === s.kind)) }
 }
 /** Cases rares du profil dont dépend au moins une offre encore ouverte : taille, études, type de formation. */

@@ -50,7 +50,7 @@ export function Pieces({ docs, sections }: { docs: Doc[]; sections: Sections }) 
     return (
       <li key={s.kind} className={`rang${over === s.kind ? ' dessus' : ''}`} {...zone(s.kind, s.kind)}>
         <span className={`rond${mine.length ? ' plein' : ''}`}>{mine.length > 0 && <Check />}</span>
-        <div className="titre"><b>{label}</b><span className="petit gris">{t(s.hint)}</span>{s.n > 0 && s.kind !== 'cv' && <span className="petit ok">{t(`Utile pour ${s.n} ${s.n > 1 ? 'offres ouvertes' : 'offre ouverte'} à ton profil`, `Useful for ${s.n} ${s.n > 1 ? 'jobs' : 'job'} open to your profile`)}</span>}</div>
+        <div className="titre"><b>{label}</b><span className="petit gris">{t(s.hint)}</span>{s.n > 0 && s.kind !== 'cv' && <span className="petit ok">{t(`Sert à ${s.n} ${s.n > 1 ? 'offres' : 'offre'} à ta portée`, `Used by ${s.n} ${s.n > 1 ? 'jobs' : 'job'} within your reach`)}</span>}</div>
         <label className="lien">{t('Ajouter', 'Add')}<span className="sr">{t.colon}{label}</span>
           <input className="sr" type="file" multiple accept={ACCEPT} disabled={pending} onChange={e => { send(e.target.files, s.kind); e.target.value = '' }} /></label>
         {mine.length > 0 && files(mine)}
@@ -73,8 +73,8 @@ export function Pieces({ docs, sections }: { docs: Doc[]; sections: Sections }) 
       </div>
       {loose.length > 0 && <section className="groupe"><h2>{t('À classer', 'To sort')}</h2><div className="carte pad" style={{ paddingBlock: 16 }}><p className="petit gris">{t("Choisis le type de ces fichiers pour que les agents puissent s'en servir.", 'Choose what these files are so the agents can use them.')}</p>{files(loose, true)}</div></section>}
       <section className="groupe"><h2>{t('Ce qui te sert', 'What you need')}</h2><ul className="liste">{sections.main.map(row)}</ul></section>
-      {sections.kept.length > 0 && <section className="groupe"><h2>{t('Gardé pour plus tard', 'Kept for later')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Aucune offre ouverte à ton profil ne le demande en ce moment.', 'No job open to your profile asks for it right now.')}</p><ul className="liste">{sections.kept.map(row)}</ul></section>}
-      <p className="petit gris" style={{ marginTop: 24, paddingLeft: 4 }}>{t('Cette liste suit ton profil et les offres : une pièce n’apparaît que si elle sert.', 'This list follows your profile and the jobs: a document only appears if it is useful.')} <Link href="/offres">{t('Voir les offres', 'See the jobs')}</Link></p>
+      {sections.kept.length > 0 && <details className="groupe"><summary>{t('Aussi dans ton dossier', 'Also in your file')} ({sections.kept.length})</summary><p className="petit gris" style={{ margin: '0 4px 12px' }}>{t('Peu de compagnies les demandent. Le site les joint seulement quand une offre les réclame.', 'Few airlines ask for these. The site only attaches them when a job requires them.')}</p><ul className="liste">{sections.kept.map(row)}</ul></details>}
+      <p className="petit gris" style={{ marginTop: 24, paddingLeft: 4 }}>{t('Une compagnie demande autre chose ? Son offre te le dit, et tu l’ajoutes là-bas.', 'An airline wants something else? Its job tells you, and you add it there.')} <Link href="/offres">{t('Voir les offres', 'See the jobs')}</Link></p>
     </div>
   )
 }

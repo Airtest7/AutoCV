@@ -22,7 +22,7 @@ export function catalog(live = listPostings(), fixed = OFFERS): Offer[] {
 }
 
 /** Une réponse qui manque au profil, posée là où elle sert. « patch » est ce qu'on enregistre. */
-export type Question = { key: string; label: string; count: number } & ({ kind: 'choix'; options: { label: string; patch?: Record<string, unknown>; declare?: boolean }[] } | { kind: 'nombre' | 'date'; path: string } | { kind: 'profil' })
+export type Question = { key: string; label: string; count: number } & ({ kind: 'choix'; options: { label: string; patch?: Record<string, unknown>; declare?: boolean }[] } | { kind: 'nombre' | 'date'; path: string } | { kind: 'pays' } | { kind: 'profil' })
 function ask(c: Criterion, p: Profile, t: T): Omit<Question, 'count'> | null {
   const pick = (k: string, label: string, options: [string, Record<string, unknown>][]) => ({ key: k, label, kind: 'choix', options: options.map(([l, patch]) => ({ label: l, patch })) }) as Omit<Question, 'count'>
   const yes = t('Oui'), no = t('Non')
@@ -38,7 +38,7 @@ function ask(c: Criterion, p: Profile, t: T): Omit<Question, 'count'> | null {
     case 'age': return { key: 'age', label: t('Quelle est ta date de naissance ?', 'What is your date of birth?'), kind: 'date', path: 'birthDate' } as Omit<Question, 'count'>
     case 'height': return { key: 'taille', label: t('Quelle est ta taille, en cm ?', 'How tall are you, in cm?'), kind: 'nombre', path: 'heightCm' } as Omit<Question, 'count'>
     case 'licence': return { key: 'licence', label: t('Indique ta licence', 'Add your licence'), kind: 'profil' } as Omit<Question, 'count'>
-    case 'nationality': case 'rightToWork': return { key: 'nationalite', label: t('Indique ta nationalité', 'Add your nationality'), kind: 'profil' } as Omit<Question, 'count'>
+    case 'nationality': case 'rightToWork': if (p.nationalities.length) return null; return { key: 'nationalite', label: t('Quelle est ta nationalité ?', 'What is your nationality?'), kind: 'pays' } as Omit<Question, 'count'>
     case 'type': if (p.types === null) return { key: 'types', label: t('As-tu une qualification de type ?', 'Do you hold a type rating?'), kind: 'choix', options: [{ label: no, patch: { types: [] } }] } as Omit<Question, 'count'>; return { key: 'type', label: t('Complète tes heures sur type', 'Complete your hours on type'), kind: 'profil' } as Omit<Question, 'count'>
     case 'anyOf': { const open = c.options.find(o => { const s = o.map(x => check(x, p, undefined, t).state); return !s.includes('ko') }); const next = open?.find(x => check(x, p, undefined, t).state === 'unknown'); return next ? ask(next, p, t) : null }
     default: { const a = check(c, p, undefined, t).ask; return a ? { key: a.key, label: a.question, kind: 'choix', options: [{ label: yes, declare: true }, { label: no, declare: false }] } as Omit<Question, 'count'> : null }

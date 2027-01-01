@@ -1,10 +1,10 @@
 import { plainText, type Raw } from './posting'
 
 /** Systèmes de recrutement que les compagnies utilisent. Chacun publie ses annonces sous une forme connue. */
-export type Ats = 'greenhouse' | 'lever' | 'smartrecruiters' | 'workable' | 'personio' | 'recruitee' | 'workday' | 'bamboohr' | 'breezy' | 'teamtailor' | 'pinpoint' | 'rippling' | 'paylocity' | 'icims' | 'ultipro' | 'oracle' | 'adp' | 'page'
+export type Ats = 'greenhouse' | 'lever' | 'smartrecruiters' | 'workable' | 'personio' | 'recruitee' | 'workday' | 'bamboohr' | 'breezy' | 'teamtailor' | 'pinpoint' | 'rippling' | 'paylocity' | 'icims' | 'ultipro' | 'oracle' | 'adp' | 'eures' | 'jobtech' | 'jobbank' | 'findajob' | 'page'
 export type Source = { ats: Ats; id: string }
 /** Une annonce repérée dans une liste. Sans « text », il reste à ouvrir sa page. */
-export type Lead = Omit<Raw, 'text'> & { text?: string; /** Adresse qui donne le texte, quand ce n'est pas la page elle-même. */ from?: string }
+export type Lead = Omit<Raw, 'text'> & { text?: string; /** Adresse qui donne le texte, quand ce n'est pas la page elle-même. */ from?: string; /** Sur un service public de l'emploi, chaque annonce a son employeur. */ employer?: string }
 
 const LINK: [Ats, RegExp, (m: RegExpMatchArray) => string][] = [
   ['greenhouse', /(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/(?:embed\/job_(?:board|app)(?:\/js)?\?(?:[^"'\s]*&(?:amp;)?)?for=)?([\w-]+)/i, m => m[1]],
@@ -23,7 +23,7 @@ const LINK: [Ats, RegExp, (m: RegExpMatchArray) => string][] = [
   ['adp', /workforcenow\.adp\.com\/[^"'\s]*?[?&;]cid=([0-9a-f-]{36})(?:[^"'\s]*?ccId=([\w-]+))?/i, m => `${m[1]}/${m[2] ?? ''}`],
 ]
 // Listes sans format public : la page se lit comme n'importe quel site.
-const BOARDS = /^https:\/\/(?:[\w-]+\.applytojob\.com\/apply|jobs\.jobvite\.com\/[\w-]+|join\.com\/companies\/[\w-]+|[\w-]+\.zohorecruit\.(?:com|eu|in)\/jobs\/\w+|jobs\.dayforcehcm\.com\/(?:[a-z]{2}-[A-Z]{2}\/)?[\w-]+\/[\w-]+|(?:www\.)?paycomonline\.net\/\S*(?:portal\/|clientkey=)\w+|[\w-]+\.(?:applynow\.net\.au|factorialhr\.com|softgarden\.io|homerun\.co|catsone\.com|isolvedhire\.com|applicantpro\.com|hrmdirect\.com|careerplug\.com)[^\s"']*|careers\.hireology\.com\/[\w-]+)/i
+const BOARDS = /^https:\/\/(?:[\w-]+\.applytojob\.com\/apply|jobs\.jobvite\.com\/[\w-]+|join\.com\/companies\/[\w-]+|[\w-]+\.zohorecruit\.(?:com|eu|in)\/jobs\/\w+|jobs\.dayforcehcm\.com\/(?:[a-z]{2}-[A-Z]{2}\/)?(?!_next|cdn-cgi|api|mydayforce)[\w-]+\/[\w-]+|(?:www\.)?paycomonline\.net\/\S*(?:portal\/|clientkey=)\w+|[\w-]+\.(?:applynow\.net\.au|factorialhr\.com|softgarden\.io|homerun\.co|catsone\.com|isolvedhire\.com|applicantpro\.com|hrmdirect\.com|careerplug\.com)[^\s"']*|careers\.hireology\.com\/[\w-]+)/i
 const NOT_A_BOARD = /^(?:embed|js|api|www|static|assets|widget|integrations?|js_board|wday|login|signin|jobs?|search|v1)$/i
 export function atsOf(url: string): Source | null {
   for (const [ats, r, id] of LINK) { const m = url.match(r); if (m) { const v = id(m); if (!NOT_A_BOARD.test(v.split('/').at(-1)!)) return { ats, id: v } } }
@@ -92,6 +92,34 @@ export const READERS: Record<Exclude<Ats, 'page'>, (id: string, get: Get) => Pro
     const [cid, cc] = id.split('/'), base = 'https://workforcenow.adp.com/mascsr/default/careercenter/public/events/staffing/v1/job-requisitions', q = `cid=${cid}${cc ? `&ccId=${cc}` : ''}&lang=en_US&locale=en_US`
     return ((await j(get, `${base}?${q}&$top=100`)).jobRequisitions ?? []).map((x: any) => ({ title: x.requisitionTitle, url: `https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?${q}&jobId=${x.customFieldGroup?.stringFields?.find((f: any) => f.nameCode?.codeValue === 'ExternalJobID')?.stringValue ?? x.itemID}`, from: `${base}/${x.itemID}?${q}`, place: x.requisitionLocations?.[0]?.nameCode?.shortName, posted: x.postDate }))
   },
+  // Services publics de l'emploi : ils regroupent les annonces de petits opérateurs qui n'ont pas de site de recrutement.
+  eures: async (id, get) => {
+    const out: Lead[] = []
+    for (let page = 1; page <= 6; page++) {
+      const r = await j(get, 'https://europa.eu/eures/api/jv-searchengine/public/jv-search/search', { resultsPerPage: 50, page, sortSearch: 'MOST_RECENT', keywords: [], publicationPeriod: null, occupationUris: [`http://data.europa.eu/esco/isco/${id}`], skillUris: [], requiredExperienceCodes: [], positionScheduleCodes: [], sectorCodes: [], educationAndQualificationLevelCodes: [], positionOfferingCodes: [], locationCodes: [], euresFlagCodes: [], otherBenefitsCodes: [], requiredLanguages: [], minNumberPost: null, sessionId: 'lecture', requestLanguage: 'en' })
+      for (const x of r.jvs ?? []) { const country = Object.keys(x.locationMap ?? {})[0]; out.push({ title: x.title, url: `https://europa.eu/eures/portal/jv-se/jv-details/${encodeURIComponent(x.id)}?lang=en`, text: x.description ?? '', country: country === 'UK' ? 'GB' : country === 'EL' ? 'GR' : country, posted: x.creationDate ? new Date(x.creationDate).toISOString() : undefined, employer: x.employer?.name }) }
+      if (page * 50 >= (r.numberRecords ?? 0)) break
+    }
+    return out
+  },
+  jobtech: async (id, get) => (await j(get, `https://jobsearch.api.jobtechdev.se/search?q=${id}&limit=100`, undefined, true)).hits.map((x: any) => ({ title: x.headline, url: x.webpage_url, text: x.description?.text ?? '', place: place(x.workplace_address?.municipality, x.workplace_address?.country), posted: x.publication_date, until: x.application_deadline, employer: x.employer?.name })),
+  jobbank: async (id, get) => {
+    const out = new Map<string, Lead>()
+    for (let page = 1; page <= 4; page++) {
+      const html = await txt(get, `https://www.jobbank.gc.ca/jobsearch/jobsearch?fn21=${id}&sort=D&page=${page}`), before = out.size
+      for (const m of html.matchAll(/<article\b[\s\S]*?<\/article>/gi)) {
+        const href = m[0].match(/\/jobsearch\/jobposting\/(\d+)/), part = (c: string) => plainText(m[0].match(new RegExp(`class="[^"]*\\b${c}\\b[^"]*"[^>]*>([\\s\\S]*?)</(?:span|li|div)>`, 'i'))?.[1] ?? '').split('\n').at(-1) ?? ''
+        if (href) out.set(href[1], { title: part('noctitle'), url: `https://www.jobbank.gc.ca/jobsearch/jobposting/${href[1]}`, employer: part('business'), place: part('location').replace(/^location\s*/i, ''), country: 'CA' })
+      }
+      if (out.size === before) break
+    }
+    return [...out.values()]
+  },
+  findajob: async (id, get) => {
+    const out = new Map<string, Lead>()
+    for (const q of ['airline+pilot', 'first+officer', 'captain+aircraft']) for (const a of links(await txt(get, `https://findajob.dwp.gov.uk/search?q=${q}&sb=date`), 'https://findajob.dwp.gov.uk/')) { const m = a.url.match(/\/details\/(\d+)/); if (m && a.text) out.set(m[1], { title: a.text, url: `https://findajob.dwp.gov.uk/details/${m[1]}`, country: 'GB' }) }
+    return [...out.values()]
+  },
 }
 
 const LONG = ['jobDescription', 'description', 'qualifications', 'additionalInformation', 'ExternalDescriptionStr', 'ExternalQualificationsStr', 'ExternalResponsibilitiesStr', 'requisitionDescription', 'text', 'role']
@@ -115,23 +143,24 @@ export function boardsIn(html: string): Source[] {
   return [...out.values()]
 }
 /** Annonces décrites en données structurées (schema.org/JobPosting), comme le demandent les moteurs de recherche. */
-export function structured(html: string, url: string): Raw[] {
-  const out: Raw[] = [], visit = (x: any) => {
+export type Found = Raw & { employer?: string }
+export function structured(html: string, url: string): Found[] {
+  const out: Found[] = [], visit = (x: any) => {
     if (Array.isArray(x)) return x.forEach(visit); if (!x || typeof x !== 'object') return
     if ([x['@type']].flat().includes('JobPosting')) {
       const a = [x.jobLocation].flat()[0]?.address ?? {}, c = typeof a.addressCountry === 'object' ? a.addressCountry?.name : a.addressCountry
-      out.push({ title: String(x.title ?? x.name ?? ''), url: typeof x.url === 'string' && /^https/.test(x.url) ? x.url : url, text: [x.description, x.qualifications, x.experienceRequirements, x.responsibilities, x.skills].map(v => (typeof v === 'string' ? v : '')).join('\n'), place: typeof a === 'string' ? a : place(a.addressLocality, a.addressRegion, c), country: typeof c === 'string' ? c : undefined, posted: x.datePosted, until: x.validThrough })
+      out.push({ title: String(x.title ?? x.name ?? ''), url: typeof x.url === 'string' && /^https/.test(x.url) ? x.url : url, text: [x.description, x.qualifications, x.experienceRequirements, x.responsibilities, x.skills].map(v => (typeof v === 'string' ? v : '')).join('\n'), place: typeof a === 'string' ? a : place(a.addressLocality, a.addressRegion, c), country: typeof c === 'string' ? c : undefined, posted: x.datePosted, until: x.validThrough, employer: typeof x.hiringOrganization === 'object' ? x.hiringOrganization?.name : undefined })
     } else { visit(x['@graph']); visit(x.itemListElement); visit(x.item) }
   }
   for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) try { visit(JSON.parse(m[1].replace(/[\u0000-\u001f]+/g, ' '))) } catch { /* données invalides : le texte de la page suffit */ }
   return out
 }
 /** Texte d'une annonce à partir de ce que renvoie son adresse, JSON ou page. */
-export function detail(lead: Lead, got: Fetched): Raw {
+export function detail(lead: Lead, got: Fetched): Found {
   const s = got.body.trimStart()
   if (/^[[{]/.test(s)) try { const x = JSON.parse(s), info = x.jobPostingInfo ?? x.result?.jobOpening ?? {}; return { ...lead, text: longText(x), place: lead.place ?? info.location, country: lead.country || info.country?.descriptor || info.location?.addressCountry, posted: lead.posted ?? info.startDate ?? info.datePosted } } catch { /* pas du JSON */ }
   const ld = structured(got.body, lead.url)[0]
-  if (ld && ld.text.length > 200) return { ...ld, title: lead.title || ld.title, url: lead.url, place: lead.place || ld.place, country: lead.country || ld.country }
+  if (ld && ld.text.length > 200) return { ...lead, ...ld, employer: lead.employer || ld.employer, title: lead.title || ld.title, url: lead.url, place: lead.place || ld.place, country: lead.country || ld.country }
   // UKG range le texte dans un script de la page.
   const ukg = got.body.match(/"Description":"((?:[^"\\]|\\.){200,})"/); if (ukg) try { return { ...lead, text: JSON.parse(`"${ukg[1]}"`) } } catch { /* suite */ }
   return { ...lead, text: got.body.replace(/<(header|footer|nav|form)\b[\s\S]*?<\/\1>/gi, ' ') }

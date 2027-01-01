@@ -1,5 +1,5 @@
 import type { Browser } from 'playwright-core'
-import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Get, type Lead, type Source } from '../lib/ats'
+import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
 import { lastCollect, noteSource, savePostings } from '../lib/db'
 import operators from '../lib/operators.json'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
@@ -43,7 +43,9 @@ async function mayRead(url: string) {
 const get: Get = async (url, init = {}) => {
   // Les flux publics des systèmes de recrutement sont faits pour être lus par d'autres sites.
   if (!init.public && !(await mayRead(url))) throw new Error('lecture refusée par le site (robots.txt)')
-  return inTurn(new URL(url).host, async () => { const r = await raw(url, init.json); if (r.status !== 429 && r.status !== 503) return r; await wait(5000); return raw(url, init.json) })
+  // Workday compte les visites pour tous ses clients ensemble : un seul tour, plus lent.
+  const host = new URL(url).host, shared = /\.myworkdayjobs\.com$/.test(host)
+  return inTurn(shared ? 'workday' : host, async () => { const r = await raw(url, init.json); if (r.status !== 429 && r.status !== 503) return r; await wait(shared ? 20_000 : 5000); return raw(url, init.json) }, shared ? 1500 : 350)
 }
 
 /** Certaines pages n'existent qu'une fois leur script exécuté : on les ouvre alors dans un vrai navigateur. */
@@ -84,7 +86,7 @@ export function merge(offers: Offer[]): Offer[] {
   return [...out.values()].map(({ o, places }) => (places.length > 1 ? { ...o, place: `${places[0]} +${places.length - 1}` } : o))
 }
 
-async function open(lead: Lead, browser: Browser | null): Promise<Raw | null> {
+async function open(lead: Lead, browser: Browser | null): Promise<Found | null> {
   if (lead.text && lead.text.length > 200) return { ...lead, text: lead.text }
   try {
     const url = lead.from ?? lead.url; let r = await get(url).catch(() => null), raw = r && r.status < 400 ? detail(lead, r) : null
@@ -93,12 +95,16 @@ async function open(lead: Lead, browser: Browser | null): Promise<Raw | null> {
   } catch { return null }
 }
 
+/** Services publics de l'emploi : l'employeur vient de l'annonce. */
+const PUBLIC: Ats[] = ['eures', 'jobtech', 'jobbank', 'findajob']
 type Result = { offers: Offer[]; more: Source[] }
 async function readBoard(s: Source, who: Who, browser: Browser | null, today: string): Promise<Result> {
   if (s.ats === 'page') return readPage(s.id, who, browser, today)
-  const leads = (await READERS[s.ats](s.id, get)).filter(l => l.title && l.url && isPilotJob(l.title)).slice(0, 120)
+  // Certains sites n'ouvrent leur liste qu'à un navigateur, qui garde leurs cookies.
+  const read: Get = s.ats !== 'icims' ? get : async url => (await draw(browser, url)) ?? { status: 503, url, body: '' }
+  const leads = (await READERS[s.ats](s.id, read)).filter(l => l.title && l.url && isPilotJob(l.title)).slice(0, 120)
   const raws = await Promise.all(leads.map(l => open(l, browser)))
-  return { offers: merge(raws.flatMap(r => { const o = r && toOffer(r, who, today); return o ? [o] : [] })), more: [] }
+  return { offers: merge(raws.flatMap(r => { const o = r && toOffer(r, r.employer && PUBLIC.includes(s.ats) ? employer(r.employer, r.country?.length === 2 ? r.country : who.country) : who, today); return o && (!PUBLIC.includes(s.ats) || r!.employer) ? [o] : [] })), more: [] }
 }
 
 /** Page d'une compagnie : annonces sur place, listes connues qu'elle cite, et pages « offres » un clic plus loin. */
@@ -154,7 +160,7 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
         const r = await Promise.race([readBoard(s, who, browser, today), wait(180_000).then(() => { throw new Error('trop long') })])
         savePostings(key, who.name, r.offers); for (const m of r.more) push(m, who)
         report.offers += r.offers.length; report.found.push({ key, name: who.name, n: r.offers.length })
-      } catch (e) { const error = (e as Error).message.slice(0, 120); noteSource(key, who.name, 0, error); report.failed++; report.found.push({ key, name: who.name, n: 0, error }) }
+      } catch (e) { const cause = ((e as Error).cause as { code?: string; message?: string } | undefined), error = `${(e as Error).message}${cause ? ` (${cause.code ?? cause.message})` : ''}`.slice(0, 120); noteSource(key, who.name, 0, error); report.failed++; report.found.push({ key, name: who.name, n: 0, error }) }
       busy--; report.sources++; if (opt.log && report.sources % 20 === 0) opt.log(`${report.sources}/${queue.length} sources, ${report.offers} offres`)
     }
   }

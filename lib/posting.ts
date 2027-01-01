@@ -20,7 +20,7 @@ const low = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').re
 
 const ROLE = /\b(?:pilots?|co-?pilots?|first officers?|captains?|f\/o|second[- ]in[- ]command|pilot[- ]in[- ]command|copilotes?|pilotes?|officiers? pilotes?|commandants? de bord|flugkapitan|flugzeugfuhrer\w*|kapitan|pilot(?:in|en|innen)|berufspilot\w*|verkehrsflugzeug\w*|comandantes?|copilotos?|pilotos?|primer oficial|primi? ufficial[ei]|piloti|pilota|gezagvoerder|piloot|styrman\w*|kaptajn|kapteeni|(?:flight|flying|fixed[- ]wing|cfi|cfii|ground and flight) instructors?|instructeurs? (?:de vol|pilote|avion)|fluglehrer\w*|tr[ie](?:\/tr[ie])?|sfi)\b/
 // Ce qui porte un mot du métier sans être un poste de pilote d'avion.
-const OTHER = /helico|rotor|rotary|\bec ?1[2-7]\d\b|\baw ?1[0-8]9\b|\bh1[2-7]\d\b|\bh-?60\b|\buh-|black ?hawk|\bs-?[679]\d\b|drone|\bu[ac][sv]s?\b|\bs?uas\b|unmanned|remote(?:ly)?[- ]pilot|\brp[ao]s?\b|telepilot|evtol|airship|\bblimp|balloon|boat|\bship\b|vessel|ferry(?! pilot)|marine\b|maritime|\btug|barge|yacht|deckhand|catamaran|harbou?r|banquet|restaurant|\bbar\b|beverage|casino|dining|fire captain|firefight(?:er|ing) captain|police|guard|security|correctional|pilot (?:plant|project|program|scale|line|production|test(?:ing)? (?:tech|engineer)|study|store|recruit|schedul|train(?:ing|er)s? (?:admin|coord|special|manag|records)|records|admin|support|services|hiring|resource|develop|benefits|data|coordinator|assistant|payroll|relations|experience|selection|safety)|auto-?pilot|copilot (?:studio|ai|adoption|developer|engineer|365)|microsoft|software|engineer(?!ing test)|developer|mechanic|technician|techniker|maintenance|mainten|sales|recruiter|scheduler|scheduling|dispatcher|analyst|accountant|crew (?:chief|resource|planning|control)|cabin|flight attendant|steward|hostess|loadmaster|\bramp\b|driver|truck|locomotive|intern(?:ship)?\b|administrat|coordinator|nurse|paramedic|simulator (?:tech|instructor)|ground instructor|team captain|data entry|marketing|product manager|talent pool manager|stagiaire|space (?:flight|craft)|customer|bilingual agent|spotter|photographer/
+const OTHER = /helico|rotor|rotary|\bec ?1[2-7]\d\b|\baw ?1[0-8]9\b|\bh1[2-7]\d\b|\bh-?60\b|\buh-|black ?hawk|\bs-?[679]\d\b|drone|\bu[ac][sv]s?\b|\bs?uas\b|unmanned|remote(?:ly)?[- ]pilot|\brp[ao]s?\b|telepilot|evtol|airship|\bblimp|balloon|boat|\bship\b|vessel|ferry(?! pilot)|marine\b|maritime|\btug|barge|yacht|deckhand|catamaran|harbou?r|banquet|restaurant|\bbar\b|beverage|casino|dining|fire captain|firefight(?:er|ing) captain|police|guard|security|correctional|pilot (?:plant|project|program|scale|line|production|test(?:ing)? (?:tech|engineer)|study|store|recruit|schedul|train(?:ing|er)s? (?:admin|coord|special|manag|records)|records|admin|support|services|hiring|resource|develop|benefits|data|coordinator|assistant|payroll|relations|experience|selection|safety)|auto-?pilot|copilot (?:studio|ai|adoption|developer|engineer|365)|microsoft|software|engineer(?!ing test)|developer|mechanic|technician|techniker|maintenance|mainten|sales|recruiter|scheduler|scheduling|dispatcher|analyst|accountant|crew (?:chief|resource|planning|control)|cabin|flight attendant|steward|hostess|loadmaster|\bramp\b|driver|truck|locomotive|intern(?:ship)?\b|administrat|coordinator|nurse|paramedic|simulator (?:tech|instructor)|ground instructor|team captain|data entry|marketing|specialist|specialiste|product manager|talent pool manager|stagiaire|space (?:flight|craft)|customer|bilingual agent|spotter|photographer/
 /** Le titre annonce-t-il un poste aux commandes d'un avion ? */
 export const isPilotJob = (title: string) => { const t = low(title); return ROLE.test(t) && !OTHER.test(t) && t.length < 180 }
 
@@ -36,7 +36,7 @@ const STATES = new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME
 const PROVINCES = new Set('ON QC BC AB SK MB NS NB NL PE YT NT NU'.split(' '))
 const STATE_NAMES = /\b(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)\b/
 const PROVINCE_NAMES = /\b(ontario|quebec|british columbia|alberta|saskatchewan|manitoba|nova scotia|new brunswick|newfoundland|yukon|nunavut|northwest territories)\b/
-const ALIAS: [RegExp, string][] = [[/\b(usa|u\.s\.a?\.?|united states|etats-unis)\b/, 'US'], [/\b(uk|united kingdom|england|scotland|wales|great britain|royaume-uni)\b/, 'GB'], [/\b(uae|united arab emirates|dubai|abu dhabi|sharjah)\b/, 'AE'], [/\b(ksa|saudi)\b/, 'SA'], [/\bczech/, 'CZ'], [/\bhong kong\b/, 'HK'], [/\bdeutschland\b/, 'DE'], [/\b(osterreich)\b/, 'AT'], [/\b(schweiz|suisse)\b/, 'CH'], [/\bespana\b/, 'ES'], [/\bturk(ey|iye)\b/, 'TR'], [/\bviet ?nam\b/, 'VN'], [/\bivory coast\b/, 'CI'], [/\bmaldives\b/, 'MV']]
+const ALIAS: [RegExp, string][] = [[/\b(usa|u\.s\.a?\.?|united states|etats-unis)\b/, 'US'], [/\b(uk|united kingdom|england|scotland|wales|great britain|royaume-uni)\b/, 'GB'], [/\b(uae|united arab emirates|dubai|abu dhabi|sharjah)\b/, 'AE'], [/\b(ksa|saudi)\b/, 'SA'], [/\bczech/, 'CZ'], [/\bhong kong\b/, 'HK'], [/\bdeutschland\b/, 'DE'], [/\b(osterreich)\b/, 'AT'], [/\b(schweiz|suisse)\b/, 'CH'], [/\bespana\b/, 'ES'], [/\bturk(ey|iye)\b/, 'TR'], [/\bviet ?nam\b/, 'VN'], [/\bivory coast\b/, 'CI'], [/\bmaldives\b/, 'MV'], [/\bpng\b/, 'PG'], [/\bkorea\b/, 'KR']]
 let NAMES: [RegExp, string][] | undefined
 /** Pays d'un lieu écrit en clair. Vide si rien ne permet de le dire. */
 export function countryOf(place: string): string {
@@ -87,9 +87,9 @@ function required(text: string, seat: Seat): string[] {
 const METRICS: Metric[] = ['ifr', 'night', 'xc', 'multiCrew', 'instructor', 'recent12', 'recent90']
 /** Heures demandées : la même lecture que pour un CV, ligne par ligne. Entre deux seuils, le plus bas décide, sauf pour un commandant de bord. */
 function hoursIn(lines: string[], seat: Seat): { of: Metric; min: number }[] {
-  const found = new Map<Metric, number>(), keep = (of: Metric, n: number | undefined | null) => { if (!n || n < (of === 'total' ? 100 : 5) || n > 15000) return; const old = found.get(of); found.set(of, old === undefined ? n : seat === 'captain' ? Math.max(old, n) : Math.min(old, n)) }
+  const found = new Map<Metric, number>(), keep = (of: Metric, n: number | undefined | null) => { if (!n || n < (of === 'total' ? 100 : ['pic', 'sic', 'turbine', 'jet', 'cs25', 'multiCrew', 'picTurbine', 'picMe'].includes(of) ? 50 : 10) || n > 15000) return; const old = found.get(of); found.set(of, old === undefined ? n : seat === 'captain' ? Math.max(old, n) : Math.min(old, n)) }
   for (const line of lines) {
-    if (!/\d/.test(line) || line.length > 700 || /per (?:month|year|week|day|hour)|\/ ?(?:month|year|hour)|guarantee|\bpay\b|salary|bonus|\$|€|£|a year|schedule|rest\b|hours? (?:of )?(?:notice|ground)|\bvacation|24 hours|within \d+ hours|hours? (?:prior|before|after)|landings|years'? (?:of )?experience/.test(line)) continue
+    if (!/\d/.test(line) || line.length > 700 || !/hours?|hrs?\b|\d ?h\b|heures|stunden|horas|\bore\b|\btime\b|\btt\b|total|\bpic\b|\btpic\b/.test(line) || /per (?:month|year|week|day|hour)|\/ ?(?:month|year|hour)|guarantee|\bpay\b|salary|bonus|\$|€|£|a year|schedule|rest\b|hours? (?:of )?(?:notice|ground)|\bvacation|24 hours|within \d+ hours|hours? (?:prior|before|after)|landings|years'? (?:of )?experience/.test(line)) continue
     // « 1,500 hours or ATP minimums, 750 military » : la virgule et le « ou » ne coupent pas un nombre de son unité.
     const clean = line.replace(/(\d)\s*\+/g, '$1').replace(/\b(?:minimum|at least|minimum of|no less than|more than|over|greater than|a total of|approximately|about|min\.?)\b(?: of)?/g, ' ').replace(/hours?'/g, 'hours').replace(/\bfh\b/g, 'hours').replace(/total (?:fixed[- ]wing|logged|civil|documented|aircraft|airplane|pilot) /g, 'total ').replace(/(\d)k\b/g, '$1000')
     for (const part of clean.split(/ \(| (?:or|ou|oder) (?=\d)/)) {
@@ -107,12 +107,14 @@ function hoursIn(lines: string[], seat: Seat): { of: Metric; min: number }[] {
   return [...found].filter(([of, n]) => of === 'total' || total === undefined || n <= total).sort(([a], [b]) => Number(b === 'total') - Number(a === 'total')).map(([of, min]) => ({ of, min }))
 }
 
+/** Dans un titre d'annonce, « 777 » tout court est un Boeing. */
+const planeIn = (title: string) => findAircraft(title) ?? findAircraft(title.replace(/\b(7[1-8]7)\b/g, 'B$1'))
 /** Heures demandées sur un avion précis, nommé dans la ligne ou dans le titre (« on type »). */
 function typeHours(lines: string[], title: string): { name: string; min: number } | null {
   let best: { name: string; min: number } | null = null
   for (const l of lines) {
     const m = l.match(/(\d{1,2}[,.]?\d{3}|\d{2,4})\s*\+?\s*(?:flight |block |flying |pic |sic )?(?:hours?|hrs?|h|fh|heures)\b[^\d\n]{0,45}?(?:\b(?:on|in|sur)\b (?:the |an? )?|as [^\d\n]{0,20} on )(type\b|[^\n]{2,30})/); if (!m) continue
-    const plane = findAircraft(/^type/.test(m[2]) ? title : m[2]), min = Number(m[1].replace(/\D/g, ''))
+    const plane = findAircraft(/^type/.test(m[2]) ? '' : m[2]) ?? (/^type/.test(m[2]) ? planeIn(title) : null), min = Number(m[1].replace(/\D/g, ''))
     if (plane?.typed && min >= 50 && min <= 5000 && (!best || min < best.min)) best = { name: plane.name, min }
   }
   return best
@@ -131,7 +133,7 @@ export const LABELS = [...NATIONAL.map(n => n[2]), ...Object.values(WORK).concat
 
 /** Critères lus dans le texte de l'annonce. « sure » : l'annonce en dit assez pour comparer avec un profil. */
 export function readCriteria(title: string, text: string, country: string): { criteria: Criterion[]; sure: boolean; guess: boolean } {
-  const seat = seatOf(title), head = low(title), lines = required(`${title}\n${text}`, seat), all = lines.join('\n'), has = (r: RegExp) => r.test(all), line = (r: RegExp) => lines.find(l => r.test(l)) ?? ''
+  const seat = seatOf(title), head = low(title), body = required(text, seat), lines = [head, ...body], all = lines.join('\n'), has = (r: RegExp) => r.test(all), line = (r: RegExp) => lines.find(l => r.test(l)) ?? ''
   const out: Criterion[] = []
   const said = [...new Set(SAID.filter(([r]) => has(r)).map(([, a]) => a))].filter(a => a !== 'FAA' || country === 'US' || /\bfaa\b/.test(all))
   const icao = has(/icao (?:atpl|cpl|commercial|airline|licen[cs]e)|(?:icao|ics)[- ]compliant|any icao/), authorities = icao ? undefined : said.length ? (said.includes('DGCA (Inde)') && country !== 'IN' ? undefined : said) : AUTHORITY[country] ? [AUTHORITY[country]] : EEA.includes(country) ? ['EASA'] : undefined
@@ -149,7 +151,7 @@ export function readCriteria(title: string, text: string, country: string): { cr
   if (has(/class[- ]?(?:1|i|one)\b|(?:1st|first)[- ]class|medical class 1|classe? ?1\b|klasse 1\b|(?:category|categorie) 1\b.{0,20}medic/)) out.push({ t: 'medical' }); else if (has(/(?:2nd|second)[- ]class medical|class (?:2|ii) medical/)) out.push({ t: 'medical', cls: '2' })
   if (has(/\bmcc\b|multi.?crew co-?op/) && !faa) out.push({ t: 'mcc' })
   if (has(/\ba?-?uprt\b/) && !faa) out.push({ t: 'flag', field: 'uprt' })
-  const hours = hoursIn(lines, seat), already = out.some(c => c.t === 'anyOf')
+  const hours = hoursIn(body, seat), already = out.some(c => c.t === 'anyOf')
   for (const { of, min } of hours) if (!(already && of === 'total' && min <= 1500)) out.push(of === 'total' ? { t: 'hours', min } : { t: 'hours', min, of })
   // Qualification de type : demandée, pas « fournie » ni « financée ».
   const open = /non[- ]?(?:type)?[- ]?rated|type rat\w+ (?:is |will be |are )?(?:provided|included|sponsored|offered|paid|funded|not required|training)|(?:provide|sponsor|offer|fund|pay for|obtain)\w* .{0,30}type rat|sans qt|no type rat/, typed = lines.filter(l => /type[- ]?rat|rated (?:on|in)|qualification de type|\bqt\b|current (?:and qualified )?(?:on|in)|typed in|musterberechtigung/.test(l))
@@ -158,7 +160,7 @@ export function readCriteria(title: string, text: string, country: string): { cr
   let rated = !!onType
   if (onType) out.push({ t: 'type', names: [onType.name], min: onType.min })
   else if (typed.length && !open.test(all)) {
-    const planes = [...new Set([head, ...typed].map(l => findAircraft(l)).filter(a => a?.typed).map(a => a!.name))]
+    const planes = [...new Set([head, ...typed].map(l => planeIn(l)).filter(a => a?.typed).map(a => a!.name))]
     if (planes.length) { out.push({ t: 'type', names: planes.slice(0, 4) }); rated = true }
   }
   const level = all.match(/(?:english|icao|elp|language|anglais)[^.\n]{0,60}(?:level|niveau|stufe)[^\d\n]{0,12}([456])/)
@@ -178,7 +180,7 @@ export function readCriteria(title: string, text: string, country: string): { cr
   return { criteria: out, sure: strong, guess }
 }
 
-const TITLE_NOISE = /\s*[-–|,(]*\s*(?:\(?(?:m\/?w\/?d|m\/?f\/?d|f\/?m\/?d|m\/f|f\/h|h\/f|w\/m\/d|m\/f\/x|all genders?|x\/f\/m)\)?|full[- ]time|part[- ]time|req ?#?\d+|#\d+|job id:? ?\d+|r-?\d{4,})\s*\)?\s*$/i
+const TITLE_NOISE = /\s*[-–|,(]*\s*(?:\(?(?:m\/?w\/?d|m\/?f\/?d|f\/?m\/?d|m\/f|f\/h|h\/f|w\/m\/d|m\/f\/x|all genders?|x\/f\/m)\)?|full[- ]time|part[- ]time|req\.?\s*#?\s*\d+|#\s*\d+|job id:? ?\d+|r-?\d{4,})\s*\)?\s*$/i
 export function cleanTitle(title: string) { let s = entities(title).replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
 const iso = (s?: string) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : undefined }
 const hash = (s: string) => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 33) ^ c } return (a >>> 0).toString(36) + (b >>> 0).toString(36) }
@@ -188,10 +190,10 @@ export function toOffer(raw: Raw, who: Employer, today: string): Offer | null {
   const title = cleanTitle(raw.title), until = iso(raw.until)
   if (!isPilotJob(title) || !/^https:\/\//.test(raw.url) || (until && until < today)) return null
   const body = plainText(raw.text); if (/\bhelicopter (?:pilot|rating|hours)/.test(low(body)) && !/fixed[- ]wing|aeroplane|airplane/.test(low(body))) return null
-  const place = entities(raw.place ?? '').replace(/\s+/g, ' ').trim().slice(0, 80), country = (raw.country?.length === 2 ? raw.country.toUpperCase() : countryOf(raw.country ?? '')) || countryOf(place) || who.country
-  const { criteria, sure, guess } = readCriteria(title, body, country), plane = findAircraft(title) ?? null
+  const place = entities((raw.place ?? '').replace(/,\s*,/g, ',')).replace(/\s+/g, ' ').trim().slice(0, 80), country = (raw.country?.length === 2 ? raw.country.toUpperCase() : countryOf(raw.country ?? '')) || countryOf(place) || who.country || countryOf(title)
+  const { criteria, sure, guess } = readCriteria(title, body, country), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
   return {
-    id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: 'ouverte', criteria, documents: ['cv'],
+    id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: stale ? 'a_confirmer' : 'ouverte', criteria, documents: ['cv'],
     live: { seat: seatOf(title), posted: iso(raw.posted), sure, ...(guess && { guess }), ...(plane && { plane: plane.name }) },
   }
 }

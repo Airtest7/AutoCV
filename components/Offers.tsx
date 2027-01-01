@@ -111,7 +111,7 @@ function More({ items, render, step = 15 }: { items: OfferView[]; render: (o: Of
 }
 
 /** Une question à la fois, posée une seule fois, avec ce qu'elle débloque. */
-function Asks({ asks }: { asks: Question[] }) {
+function Asks({ asks, countries }: { asks: Question[]; countries: { code: string; name: string }[] }) {
   const t = useT(), [pending, start] = useTransition(), [error, setError] = useState(false), [value, setValue] = useState(''), q = asks[0]
   useEffect(() => { setValue('') }, [q?.key])
   if (!q) return null
@@ -119,14 +119,14 @@ function Asks({ asks }: { asks: Question[] }) {
   return (
     <section className="carte pad demande" aria-live="polite"><div><p className="petit ok">{t(`Concerne ${plural(q.count, 'offre', 'offres')}`, `Affects ${plural(q.count, 'job', 'jobs')}`)}</p><h2>{q.label}</h2></div>
       <div className="ligne" style={{ gap: 8 }}>{q.kind === 'choix' ? q.options.map(o => <button key={o.label} className="btn" disabled={pending} onClick={() => save(() => (o.patch ? updateProfile(o.patch) : declare(q.key, !!o.declare)))}>{o.label}</button>)
-        : q.kind === 'profil' ? null : <form className="ligne" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); const n = Number(value.replace(/\s/g, '').replace(',', '.')); if (value && (q.kind === 'date' || n >= 0)) save(() => updateProfile({ [q.path]: q.kind === 'date' ? value : n })) }}><input className="saisie" aria-label={q.label} type={q.kind === 'date' ? 'date' : 'text'} inputMode={q.kind === 'nombre' ? 'decimal' : undefined} value={value} onChange={e => setValue(e.target.value)} /><button className="btn main" disabled={pending || !value}>{t('Valider', 'Save')}</button></form>}
+        : q.kind === 'profil' ? null : q.kind === 'pays' ? <select className="saisie" aria-label={q.label} value="" disabled={pending} onChange={e => save(() => updateProfile({ nationalities: [e.target.value] }))}><option value="">{t('Choisir un pays', 'Choose a country')}</option>{countries.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</select> : <form className="ligne" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); const n = Number(value.replace(/\s/g, '').replace(',', '.')); if (value && (q.kind === 'date' || n >= 0)) save(() => updateProfile({ [q.path]: q.kind === 'date' ? value : n })) }}><input className="saisie" aria-label={q.label} type={q.kind === 'date' ? 'date' : 'text'} inputMode={q.kind === 'nombre' ? 'decimal' : undefined} value={value} onChange={e => setValue(e.target.value)} /><button className="btn main" disabled={pending || !value}>{t('Valider', 'Save')}</button></form>}
         <Link className={q.kind === 'profil' || (q.kind === 'choix' && q.options.length === 1) ? 'btn' : 'lien-a'} href="/dossier/profil">{q.kind === 'choix' && q.options.length === 1 ? t('Oui, je l’ajoute', 'Yes, add it') : t('Ouvrir mon profil', 'Open my profile')}</Link></div>
       {error && <p className="ko petit" role="alert">{t('Réponse non enregistrée. Réessaie.', 'Answer not saved. Try again.')}</p>}
     </section>)
 }
 
 const SEATS: [string, string, string, Seat[]][] = [['', 'Tous les postes', 'All roles', []], ['fo', 'Copilote et débutant', 'First officer and entry level', ['fo', 'cadet', 'pilot']], ['captain', 'Commandant de bord', 'Captain', ['captain']], ['instructor', 'Instructeur', 'Instructor', ['instructor']]]
-export function Offers({ offers, base, ai, have, test, real, asks, online, checked, start: first }: { start: string; asks: Question[]; online: number; checked: string | null; real: boolean; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
+export function Offers({ offers, base, ai, have, test, real, asks, online, checked, countries, start: first }: { start: string; countries: { code: string; name: string }[]; asks: Question[]; online: number; checked: string | null; real: boolean; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
   const t = useT(), router = useRouter(), [q, setQ] = useState(first), [place, setPlace] = useState(''), [role, setRole] = useState(''), w = plain(q.trim()), seats = SEATS.find(s => s[0] === role)![3]
   // Le tri s'applique aussi à l'envoi : une offre masquée ne part jamais.
   const seen = offers.filter(o => (!place || o.region === place) && (!role || seats.includes(o.seat)) && (!w || plain(`${o.airline} ${o.title} ${o.place} ${o.countryName}`).includes(w))), by = (g: OfferView['group']) => seen.filter(o => o.group === g)
@@ -145,7 +145,7 @@ export function Offers({ offers, base, ai, have, test, real, asks, online, check
         <label className="champ" style={{ flex: '1 1 160px' }}><span className="sr">{t('Région', 'Region')}</span><select value={place} onChange={e => setPlace(e.target.value)}><option value="">{t('Monde entier', 'Worldwide')}</option>{REGIONS.filter(r => offers.some(o => o.region === r)).map(r => <option key={r} value={r}>{t(r)}</option>)}</select></label>
         <label className="champ" style={{ flex: '1 1 160px' }}><span className="sr">{t('Poste', 'Role')}</span><select value={role} onChange={e => setRole(e.target.value)}>{SEATS.map(([k, l, e]) => <option key={k} value={k}>{t(l, e)}</option>)}</select></label></div>
       <p className="petit gris" style={{ margin: '-8px 4px 20px' }}>{t(`${offers.filter(o => !o.own && o.group !== 'fermee').length} offres suivies dans le monde, dont ${online} annonces en ligne.`, `${offers.filter(o => !o.own && o.group !== 'fermee').length} jobs tracked worldwide, ${online} of them live ads.`)} {checked ? t(`Dernière recherche le ${t.date(checked.slice(0, 10))}.`, `Last search on ${t.date(checked.slice(0, 10))}.`) : t('Une recherche est en cours, de nouvelles offres vont apparaître.', 'A search is running, new jobs will show up.')}</p>
-      <Asks asks={asks} />
+      <Asks asks={asks} countries={countries} />
       {seen.length === 0 && <p className="note"><span>{t('Aucune offre suivie ne correspond.', 'No job matches.')} <Link href="/offres/operateurs">{t("Chercher dans l'annuaire des compagnies", 'Search the operator directory')}</Link></span></p>}
       {ready.length > 0 && (ai && base ? fresh.length > 0 && (
         <div className="carte pad ligne" style={{ justifyContent: 'space-between', marginBottom: 16 }}>

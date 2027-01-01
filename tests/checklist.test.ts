@@ -4,6 +4,7 @@ import { catalog, questions } from '../lib/catalog'
 import { checklist, needs, proofs } from '../lib/checklist'
 import type { Doc } from '../lib/db'
 import { OFFERS } from '../lib/offers'
+import { missingDocs } from '../lib/ready'
 import { emptyProfile, type DocKind, type Offer, type Profile } from '../lib/types'
 
 const doc = (kind: DocKind): Doc => ({ id: kind, kind, offerId: null, filename: kind, mime: 'application/pdf', size: 1, createdAt: '' })
@@ -16,20 +17,17 @@ test('une offre dit quelles pièces prouvent ses critères et manquent encore', 
   assert.deepEqual(proofs(o, []).sort(), ['licence', 'mcc', 'medical'])
   assert.deepEqual(proofs(o, [doc('mcc'), doc('licence')]), ['medical'])
 })
-test('le rapport d’école n’apparaît que s’il sert : peu d’heures, et une offre ouverte qui le demande', () => {
-  const ryanair = offer('r', { documents: ['cv', 'ecole'] }), closed = { ...ryanair, status: 'fermee' as const }
-  assert.ok(kinds({ ...emptyProfile, totalHours: 210 }, [ryanair]).includes('ecole'))
-  assert.ok(!kinds({ ...emptyProfile, totalHours: 3000 }, [ryanair]).includes('ecole')); assert.ok(!kinds(emptyProfile, [closed]).includes('ecole')); assert.ok(!kinds(emptyProfile, [offer('a')]).includes('ecole'))
-  const own = checklist({ ...emptyProfile, totalHours: 3000 }, [ryanair], [doc('ecole')]); assert.deepEqual(own.kept.map(s => s.kind), ['ecole'])
+test('le rapport d’école ne figure jamais dans la liste générale, seulement sur l’offre qui le demande', () => {
+  const ryanair = offer('r', { documents: ['cv', 'ecole'] }), many = Array.from({ length: 30 }, (_, i) => ({ ...ryanair, id: `r${i}` }))
+  for (const totalHours of [210, 3000, null]) assert.ok(!kinds({ ...emptyProfile, totalHours }, many).includes('ecole'))
+  assert.deepEqual(checklist(emptyProfile, [ryanair], [doc('ecole')]).kept.map(s => s.kind), ['ecole'])
+  assert.deepEqual(missingDocs(ryanair, emptyProfile, [doc('cv')], {}), ['ecole'])
 })
-test('une pièce ou une case que rien ne demande reste cachée', () => {
+test('une pièce ou une case que peu d’offres demandent reste cachée', () => {
   assert.deepEqual(kinds(emptyProfile, []), ['cv', 'lettre', 'licence', 'medical', 'carnet'])
-  const o = offer('t', { criteria: [{ t: 'mcc' }, { t: 'height', min: 160, max: 190 }] })
-  assert.ok(kinds(emptyProfile, [o]).includes('mcc')); assert.deepEqual(needs(emptyProfile, [o]), ['height']); assert.deepEqual(needs(emptyProfile, []), [])
-})
-test('toute pièce demandée par une compagnie peut apparaître', () => {
-  const all = kinds({ ...emptyProfile, types: [{ name: 'A320', cs: '25', pic: 1, sic: 1, last: '', valid: true }] }, OFFERS.map(o => ({ ...o, status: 'ouverte', criteria: [] })))
-  for (const o of OFFERS) for (const k of o.documents) assert.ok(all.includes(k), `${o.id} : ${k}`)
+  const mcc = (n: number) => Array.from({ length: n }, (_, i) => offer(`m${i}`, { criteria: [{ t: 'mcc' }] }))
+  assert.ok(!kinds(emptyProfile, mcc(2)).includes('mcc')); assert.ok(kinds(emptyProfile, mcc(6)).includes('mcc')); assert.ok(!kinds({ ...emptyProfile, mcc: 'none' }, mcc(6)).includes('mcc'))
+  assert.deepEqual(needs(emptyProfile, [offer('t', { criteria: [{ t: 'height', min: 160, max: 190 }] })]), ['height']); assert.deepEqual(needs(emptyProfile, []), [])
 })
 test('catalogue : une annonce en ligne confirme la fiche de la compagnie, plusieurs la remplacent', () => {
   const fixed = offer('fiche', { airline: 'Acme Airlines', country: 'US', title: 'Copilote', titleEn: 'First Officer', status: 'a_confirmer' }), a = live('a', { airline: 'Acme', country: 'US', url: 'https://a' }), b = live('b', { airline: 'Acme', country: 'US' }), other = live('c', { airline: 'Autre', country: 'FR' })
