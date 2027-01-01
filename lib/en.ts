@@ -76,4 +76,6 @@ export const EN: Record<string, string> = {
   "Droit de travailler en Australie": "Right to work in Australia",
   "Droit de travailler en Nouvelle-Zélande": "Right to work in New Zealand",
   "Droit de travailler dans l'Union européenne": "Right to work in the European Union",
+  // Nom actuel de la page des e-mails
+  'L’envoi direct est coupé. Active-le dans « E-mails », puis reprends.': 'Direct sending is off. Turn it on under “E-mails”, then resume.', 'Ta boîte n’est plus reliée. Relie-la dans « E-mails », puis reprends.': 'Your mailbox is no longer linked. Link it under “E-mails”, then resume.', 'Ta boîte refuse le mot de passe enregistré. Relie-la à nouveau dans « E-mails », puis reprends.': 'Your mailbox refuses the saved password. Link it again in “E-mails”, then resume.',
 }

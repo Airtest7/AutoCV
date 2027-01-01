@@ -33,5 +33,5 @@ test('chaque texte passé seul à t() est dans le dictionnaire', () => {
 test('aucun texte français en dur dans les écrans', () => {
   const files = ['app', 'components'].flatMap(d => readdirSync(d, { recursive: true }).map(f => join(d, String(f))).filter(f => f.endsWith('.tsx')))
   const hard = files.flatMap(f => [...readFileSync(f, 'utf8').matchAll(/(?:>|(?:aria-label|label|title|placeholder)=")([^<>{}"=;]*[a-zà-ÿ]{3,}[^<>{}"=;]*)(?:<|")/g)].map(m => m[1].trim()).filter(s => / |[à-ÿ]/.test(s) && !/[()&|?]/.test(s)).map(s => `${f} : ${s}`))
-  assert.deepEqual(hard.filter(s => !/Auto CV pilote|: export /.test(s)), [])
+  assert.deepEqual(hard.filter(s => !/: export /.test(s)), [])
 })

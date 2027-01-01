@@ -66,7 +66,7 @@ export function editProfile(userId: string, change: (p: Profile) => Profile) {
 }
 
 // Lectures automatiques des pièces, faites par l'agent en arrière-plan.
-export type ReadJob = { docId: string; userId: string; mode: 'local' | 'ai' }
+export type ReadJob = { docId: string; userId: string; /** « tri » : la pièce vient d'un dépôt en vrac, la lecture peut choisir son type et séparer un PDF qui en réunit plusieurs. */ mode: 'local' | 'tri' | 'ai' }
 export type ReadState = { mode: ReadJob['mode']; status: 'queued' | 'running' | 'done' | 'error'; filled: number; error: string | null }
 export const requestRead = (userId: string, docId: string, mode: ReadJob['mode']) => { db().prepare("INSERT INTO reads (doc_id, mode, status) SELECT id, ?, 'queued' FROM documents WHERE id = ? AND user_id = ? ON CONFLICT DO UPDATE SET mode = excluded.mode, status = 'queued', filled = 0, error = NULL WHERE status IN ('done','error')").run(mode, docId, userId) }
 export function claimRead(): ReadJob | null {
@@ -176,7 +176,8 @@ export const getSent = (userId: string): Record<string, SentMail> =>
 
 // Pièces : les fichiers sont chiffrés sur le disque.
 /** Ce que la lecture a reconnu dans une pièce. */
-export type DocInfo = { expires?: string; detail?: string; /** Reconnue par la lecture de l'image. */ ocr?: boolean }
+/** Ce que la lecture a vu sur la pièce, sans phrase : l'écran le dit dans la langue du candidat. */
+export type DocInfo = { expires?: string; cls?: string; level?: number; hours?: number; country?: string; /** Licences, avions ou limitations. */ names?: string[]; /** Lue sur une image. */ ocr?: boolean }
 export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null; /** Nom donné par le candidat à un fichier personnel. */ label?: string | null; made?: boolean; info?: DocInfo | null; part?: string | null }
 const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null, label: r.label ?? null, made: !!r.made, info: r.info ? JSON.parse(r.info) : null, part: r.part ?? null })
 const pieceFile = (id: string) => join(dataDir(), 'pieces', id)
@@ -201,6 +202,7 @@ export function removeDoc(userId: string, id: string) {
 /** Nom d'un fichier personnel, repris comme nom de la pièce jointe. */
 export const setDocLabel = (userId: string, id: string, label: string) => { db().prepare("UPDATE documents SET label = ? WHERE id = ? AND user_id = ? AND kind = 'perso'").run(label, id, userId) }
 export const setDocInfo = (userId: string, id: string, info: DocInfo | null) => { db().prepare('UPDATE documents SET info = ? WHERE id = ? AND user_id = ?').run(info && Object.keys(info).length ? JSON.stringify(info) : null, id, userId) }
+export const setDocLang = (userId: string, id: string, lang: 'fr' | 'en') => { db().prepare('UPDATE documents SET lang = ? WHERE id = ? AND user_id = ?').run(lang, id, userId) }
 export const setDocKind = (userId: string, id: string, kind: DocKind) => { db().prepare('UPDATE documents SET kind = ? WHERE id = ? AND user_id = ?').run(kind, id, userId) }
 /** La version propre à l'offre passe avant celle du dossier ; à défaut, la plus récente. */
 export const pickDoc = (docs: Doc[], kind: DocKind, offerId: string) =>

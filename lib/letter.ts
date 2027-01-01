@@ -1,30 +1,8 @@
+import { makeLetter, pointsOf } from './make'
 import type { Offer, Profile } from './types'
 
-const FR = `Madame, Monsieur,
-
-Je vous adresse ma candidature au poste suivant : {poste}, chez {compagnie}.
-
-Je suis titulaire d'une licence {licence} et je totalise {heures} heures de vol. J'ai suivi une formation {formation}, au cours de laquelle j'ai appris à travailler avec rigueur, à préparer chaque vol et à communiquer clairement en équipage.
-
-Je souhaite aujourd'hui mettre ces acquis au service de {compagnie} et poursuivre ma progression au sein de vos équipages.
-
-Je reste à votre disposition pour un entretien ou une sélection.
-
-{prenom} {nom}`
-
-const EN = `Dear Sir or Madam,
-
-Please accept my application for the following position at {compagnie}: {poste}.
-
-I hold a {licence} licence and have logged {heures} flight hours. My {formation} training taught me to work with discipline, to prepare every flight carefully and to communicate clearly as part of a crew.
-
-I would now like to bring these skills to {compagnie} and continue to develop within your crews.
-
-I am available for an interview or assessment at your convenience.
-
-{prenom} {nom}`
-
-export const baseLetter = (letters: Record<string, string>, lang: 'fr' | 'en') => letters[lang === 'fr' ? '' : 'en'] ?? (lang === 'fr' ? FR : EN)
+/** Lettre générale : celle du candidat, sinon une lettre écrite avec les seuls faits de son profil. */
+export const baseLetter = (letters: Record<string, string>, lang: 'fr' | 'en', p: Profile) => letters[lang === 'fr' ? '' : 'en'] ?? makeLetter(p, lang, { tone: 'sobre', points: pointsOf(p).slice(0, 5) })
 export const letterLang = (o: Pick<Offer, 'country'>) => (['FR', 'BL', 'MF', 'GP', 'MQ', 'GF', 'RE', 'YT', 'PM', 'NC', 'PF', 'WF', 'MC'].includes(o.country) ? 'fr' : 'en')
 
 /** Remplace les mots entre accolades par ceux du candidat et de l'offre. */
@@ -40,5 +18,5 @@ export function fillLetter(text: string, p: Profile, lang: 'fr' | 'en', own: { c
 export function letterFor(letters: Record<string, string>, offer: Offer, p: Profile) {
   if (letters[offer.id] !== undefined) return letters[offer.id]
   const lang = letterLang(offer)
-  return fillLetter(baseLetter(letters, lang), p, lang, { compagnie: offer.airline, poste: lang === 'fr' ? offer.title : offer.titleEn })
+  return fillLetter(baseLetter(letters, lang, p), p, lang, { compagnie: offer.airline, poste: lang === 'fr' ? offer.title : offer.titleEn })
 }

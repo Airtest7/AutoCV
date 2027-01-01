@@ -15,6 +15,31 @@ export function orientation(d: Buffer): number {
   }
   return 1
 }
+/** Image redressée et ramenée à une taille raisonnable. « extra » ajoute un quart ou un demi-tour à l'orientation notée par l'appareil. */
+export async function upright(data: Buffer, turn: number, max: number, extra = 1): Promise<Buffer> {
+  const { createCanvas, loadImage } = await import('@napi-rs/canvas'), img = await loadImage(data), raw = jpegSize(data), deg = (t: number) => (t === 6 ? 90 : t === 8 ? 270 : t === 3 ? 180 : 0)
+  const done = raw && turn > 4 && img.width === raw.h && img.height === raw.w, angle = ((done ? 0 : deg(turn)) + deg(extra)) % 360, k = Math.min(1, max / Math.max(img.width, img.height)), iw = Math.round(img.width * k), ih = Math.round(img.height * k), side = angle % 180 > 0
+  if (!angle && k === 1 && !done) return data
+  const c = createCanvas(side ? ih : iw, side ? iw : ih), g = c.getContext('2d')
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.translate(c.width / 2, c.height / 2); g.rotate(angle * Math.PI / 180); g.drawImage(img, -iw / 2, -ih / 2, iw, ih)
+  return c.toBuffer('image/png')
+}
+/** Portrait sur fond uni : une photo d'identité, pas un document. Une photo d'avion ou de paysage n'est pas retenue. */
+export async function isPortrait(data: Buffer, mime: string): Promise<boolean> {
+  if (!mime.startsWith('image/')) return false
+  try {
+    const { createCanvas, loadImage } = await import('@napi-rs/canvas'), img = await loadImage(await upright(data, orientation(data), 600)), ratio = img.height / img.width
+    if (ratio < 1 || ratio > 1.7) return false
+    const W = 60, H = Math.round(W * ratio), c = createCanvas(W, H), g = c.getContext('2d'); g.drawImage(img, 0, 0, W, H)
+    const px = g.getImageData(0, 0, W, H).data, at = (x: number, y: number) => { const i = (y * W + x) * 4; return [px[i], px[i + 1], px[i + 2]] as const }
+    // Peau : la teinte varie peu d'une personne à l'autre, c'est la luminosité qui change.
+    const skin = ([r, g, b]: readonly [number, number, number]) => { const cb = 128 - .169 * r - .331 * g + .5 * b, cr = 128 + .5 * r - .419 * g - .081 * b; return cb > 77 && cb < 128 && cr > 134 && cr < 175 && r > 45 }
+    let n = 0, hit = 0; for (let y = Math.round(H * .2); y < H * .6; y++) for (let x = Math.round(W * .32); x < W * .68; x++) { n++; if (skin(at(x, y))) hit++ }
+    const edge: number[] = []; for (let y = 0; y < H * .3; y++) for (const x of [0, 1, 2, 3, W - 4, W - 3, W - 2, W - 1]) { const [r, g, b] = at(x, y); edge.push((r + g + b) / 3) }
+    const mean = edge.reduce((a, b) => a + b, 0) / edge.length, spread = Math.sqrt(edge.reduce((a, b) => a + (b - mean) ** 2, 0) / edge.length)
+    return hit / n > .45 && spread < 22
+  } catch { return false }
+}
 /** Photo recadrée en rond, prête à poser sur le CV. Un PDF ou une image illisible ne donne pas de photo. */
 export async function roundPhoto(data: Buffer, mime: string): Promise<Photo> {
   if (!mime.startsWith('image/')) return null

@@ -1,4 +1,4 @@
-# Auto CV pilote
+# Wingsent
 
 Un pilote dépose son dossier une fois. Le site trouve les offres où il est éligible, puis des agents créent les comptes, remplissent les formulaires et envoient les pièces.
 
@@ -15,13 +15,19 @@ Ouvre http://localhost:3000. La commande lance trois programmes : le site, l'age
 
 **Mode test.** Les agents ne remplissent que les formulaires du site de test (cible dans `agent/process.ts`). Sans boîte reliée, les e-mails arrivent dans la boîte de test.
 
-**Brouillons.** Quand le candidat relie sa boîte (« Ma boîte », mot de passe d'application), chaque e-mail préparé est rangé dans ses brouillons, pièces jointes comprises. Il relit et appuie lui-même sur Envoyer. Le site ne lit rien dans la boîte. L'envoi direct par le site existe aussi, coupé par défaut. Outlook n'est pas encore pris en charge.
+**Brouillons.** Quand le candidat relie sa boîte (« E-mails », mot de passe d'application), chaque e-mail préparé est rangé dans ses brouillons, pièces jointes comprises. Il relit et appuie lui-même sur Envoyer. Le site ne lit rien dans la boîte. L'envoi direct par le site existe aussi, coupé par défaut. Outlook n'est pas encore pris en charge.
 
 **Boîte du candidat.** Gmail, iCloud et Yahoo demandent un mot de passe d'application. Les autres fournisseurs se règlent à la main (serveur SMTP, port 465 ou 587). Outlook, Hotmail et Live ne sont pas pris en charge : Microsoft exige OAuth.
 
 **Annuaire.** Une fois par mois, l'agent lit les listes publiques d'opérateurs (Wikidata, FAA Part 135, CAA britannique, ministère américain des Transports pour le Canada, DGAC), cherche le site de ceux qui n'en ont pas et vérifie que la page est bien la leur. Sur chaque site, il relève la page de recrutement et les seules adresses de service, jamais une adresse au nom d'une personne. Les sites qui refusent la lecture automatique sont laissés de côté. `npm run collect -- --out=releve/releve.json` écrit un relevé que l'agent charge à son démarrage. Le dossier `releve` ne va pas sur GitHub.
 
 **Offres en ligne.** L'agent cherche les annonces de pilote deux fois par jour : systèmes de recrutement connus (`lib/sources.json`), services publics de l'emploi et pages de recrutement de l'annuaire. Il lit des pages publiques, à un rythme lent, respecte `robots.txt` et ne garde que le titre, le lieu, le lien et les critères. Une annonce qui disparaît est retirée. `npm run collect` lance une recherche tout de suite, `COLLECT=0` la coupe. Les critères sont lus par des règles : l'écran invite à vérifier l'annonce.
+
+**Nom et logo.** Le nom du site est écrit une seule fois, dans `lib/brand.ts`. Le logo est dans `components/Logo.tsx` et `app/icon.svg`.
+
+**Dépôt en vrac.** Chaque fichier est lu, reconnu d'après son contenu puis son nom, et rangé. Un PDF de 12 pages au plus qui réunit plusieurs pièces est découpé, et le candidat peut le remettre en un seul fichier. Les photos de travers sont redressées. La bande lisible d'un passeport donne l'identité seulement si ses chiffres de contrôle sont justes.
+
+**CV et lettre.** Le candidat dépose les siens ou les crée ici : cinq modèles, six polices, couleur, taille, marges, photo, A4 ou Letter. Un CV créé ici est redessiné à chaque envoi avec le profil du moment. La lettre ne cite que des faits du profil. Les polices sont dans `assets/fonts`, avec leurs licences.
 
 **Lecture automatique.** Un CV, un carnet ou un certificat médical lisible remplit le profil. La lecture (texte du PDF, sinon OCR) se fait sur la machine. Une valeur saisie par le candidat n'est jamais remplacée. Le lecteur comprend les tableaux et les libellés français, EASA et FAA. Les heures sur une qualification de type remplissent seules CS-25, jet, turbine et équipage. Un carnet manuscrit demande l'IA, donc une clé.
 
@@ -51,7 +57,8 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `lib/extract.ts`, `lib/read.ts`, `lib/ocr.ts`, `agent/read.ts` | Tri des pièces et lecture automatique |
 | `lib/mail.ts`, `agent/mail.ts` | Candidature par e-mail : modèle, pièces choisies, envoi |
 | `lib/drafts.ts`, `lib/smtp.ts`, `lib/providers.ts` | Boîte du candidat : brouillons, envoi direct, serveurs |
-| `lib/cv.ts`, `lib/pdf.ts` | Contenu du CV et fabrication des PDF |
+| `lib/recognize.ts`, `lib/intake.ts` | Type de chaque pièce, découpe d'un PDF, rangement de son contenu |
+| `lib/cv.ts`, `lib/make.ts`, `lib/style.ts`, `lib/pdf.ts`, `lib/render.ts` | CV et lettre : contenu, styles, fabrication des PDF |
 | `lib/tailor.ts`, `agent/propose.ts` | Versions adaptées par l'IA |
 | `agent/live.ts` | Vérification en direct : la page est montrée au candidat, ses gestes sont rejoués |
 | `agent/fields.ts` | Association entre les champs d'un formulaire et le profil |

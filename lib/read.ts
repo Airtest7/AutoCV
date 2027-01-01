@@ -6,17 +6,14 @@ import { usefulPages } from './ocr'
 import { MODEL, TailorError } from './tailor'
 import { AUTHORITIES, EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, type DocKind, type Profile, type Rating } from './types'
 import { iso, readCv } from './extract'
+import { expiries, readMedical, readMrz, theoryDone } from './recognize'
 import { hoursFrom, textLines, type Line } from './hours'
 
 /** Pièces dont le contenu remplit le profil. */
 export const READABLE: DocKind[] = ['cv', 'carnet', 'heures', 'licence', 'medical', 'anglais', 'qualification']
 
-export function readMedical(text: string): Partial<Profile> {
-  const word = text.match(/\b(first|second|third)[ -]class/i)?.[1].toLowerCase(), cls = (text.match(/(?:class|classe) ?([123])\b/i)?.[1] ?? { first: '1', second: '2', third: '3' }[word ?? '']) as '1' | '2' | '3' | undefined
-  if (!cls || !/medical|m[ée]dical/i.test(text)) return {}
-  const date = text.match(/(?:expir\w*|valid (?:until|to)|valable jusqu\W?au|date d.expiration)[^\d\n]{0,40}(\d{1,2}[./ -]\d{1,2}[./ -]\d{4})/i)?.[1]
-  return { medical: { cls, expires: date ? iso(date) : '', expiresSingle: '', limits: Object.keys(MED_LIMITS).filter(c => new RegExp(`\\b${c}\\b`).test(text)) } }
-}
+/** Pièces lues dès le dépôt. Les quatre dernières ne remplissent qu'une case, sans demander l'IA. */
+export const LEARNED: DocKind[] = [...READABLE, 'passeport', 'mcc', 'uprt', 'atpl', 'lettre']
 /** Lecture sans IA. Chaque pièce ne renseigne que ce qu'elle prouve. */
 export function readLocally(kind: DocKind, text: string, lines: Line[] = textLines(text)): Partial<Profile> {
   const only = (p: Partial<Profile>, ...keys: (keyof Profile)[]) => Object.fromEntries(Object.entries(p).filter(([k]) => keys.includes(k as keyof Profile))) as Partial<Profile>
@@ -26,7 +23,12 @@ export function readLocally(kind: DocKind, text: string, lines: Line[] = textLin
     case 'qualification': return only(hoursFrom(textLines(`Type rating ${text.replace(/\s+/g, ' ')}`)), 'types')
     case 'medical': return readMedical(text)
     case 'licence': return only(readCv(text, lines), 'licences', 'ir', 'languages', 'ratings', 'types')
-    case 'anglais': return only(readCv(text), 'languages')
+    case 'anglais': { const facts = only(readCv(text), 'languages'), level = facts.languages?.en ?? Number(text.match(/(?:level|niveau)\W{0,12}([456])\b/i)?.[1] ?? 0), until = expiries(text).map(e => e.date).sort().at(-1); return level ? { languages: { ...facts.languages, en: level }, ...(until ? { englishExpires: until } : {}) } : facts }
+    case 'passeport': case 'perso': { const id = readMrz(text); return id ? { ...(id.lastName && id.firstName ? { firstName: id.firstName, lastName: id.lastName } : {}), ...(id.birthDate ? { birthDate: id.birthDate } : {}), ...(id.nationality ? { nationalities: [id.nationality] } : {}) } : {} }
+    case 'mcc': return /\baps\b|airline pilot standards/i.test(text) ? { mcc: 'aps' } : /\bmcc\b|multi.?crew/i.test(text) ? { mcc: 'mcc' } : {}
+    case 'uprt': return /uprt|upset/i.test(text) ? { uprt: true } : {}
+    // Un relevé incomplet ou avec un échec ne prouve pas l'ATPL théorique.
+    case 'atpl': return theoryDone(text) ? { atplTheory: true } : {}
     default: return {}
   }
 }

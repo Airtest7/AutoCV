@@ -23,5 +23,5 @@ export default async function Page() {
   const rank = (o: Operator) => (o.email ? (o.ask === 0 ? 0 : o.ask === 2 ? 1 : 2) : o.url ? 3 : o.site ? 4 : 5)
   list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, lang))
   const free = list.filter(o => !o.offers), names = Object.fromEntries([...new Set(list.map(o => o.country).filter(Boolean))].map(c => [c, countryName(c, lang)]))
-  return <Shell userId={user.id} at="offres"><OffersHead at="operateurs" count={free.length} mails={free.filter(o => o.email).length} /><Operators operators={list} names={names} checked={lastCollect()} waiting={contacts.length} /></Shell>
+  return <Shell userId={user.id} at="operateurs"><OffersHead at="operateurs" count={free.length} mails={free.filter(o => o.email).length} /><Operators operators={list} names={names} checked={lastCollect()} waiting={contacts.length} /></Shell>
 }

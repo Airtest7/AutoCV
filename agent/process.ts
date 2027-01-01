@@ -46,7 +46,7 @@ async function processMail(job: Job, offer: Offer) {
   if (files.reduce((n, f) => n + f.content.length, 0) > MAIL_BYTES) return stop('Les pièces jointes dépassent 15 Mo. Retires-en, ou dépose des fichiers plus légers, puis relance.')
   logEvent(job.id, `E-mail prêt pour ${offer.email}, ${files.length} ${files.length > 1 ? 'pièces jointes' : 'pièce jointe'}`)
   if (job.mode === 'draft') {
-    const box = getMailbox(job.userId); if (!box) return stop('Ta boîte n’est plus reliée. Relie-la dans « Ma boîte », puis reprends.')
+    const box = getMailbox(job.userId); if (!box) return stop('Ta boîte n’est plus reliée. Relie-la dans « E-mails », puis reprends.')
     try {
       await saveDraft(box, { from: { name: `${profile.firstName} ${profile.lastName}`.trim(), address: box.address }, to: offer.email!, subject: mail.subject, body: mail.body, files })
       keepSent(job.id, { to: offer.email!, replyTo: box.address, subject: mail.subject, body: mail.body, files: files.map(f => f.filename) })
@@ -56,7 +56,7 @@ async function processMail(job: Job, offer: Offer) {
   }
   // Un envoi réel sans boîte active s'arrête : il ne part ni ailleurs, ni en test.
   const ready = () => { const b = getMailbox(job.userId); return b?.live ? b : null }
-  const off = () => stop('L’envoi direct est coupé. Active-le dans « Ma boîte », puis reprends.')
+  const off = () => stop('L’envoi direct est coupé. Active-le dans « E-mails », puis reprends.')
   if (job.mode === 'send') { if (!ready()) return off(); await waitTurn(job.userId) }
   const box = job.mode === 'send' ? ready() : null
   if (job.mode === 'send' && !box) return off()
@@ -70,7 +70,7 @@ async function processMail(job: Job, offer: Offer) {
   } catch (e) {
     console.error(job.id, (e as Error).message)
     const code = (e as { code?: string; responseCode?: number })
-    if (box && code.code === 'EAUTH') { setMailboxLive(job.userId, false); markSubmitStarted(job.id, false); return stop("Ta boîte refuse le mot de passe enregistré. Relie-la à nouveau dans « Ma boîte », puis reprends.") }
+    if (box && code.code === 'EAUTH') { setMailboxLive(job.userId, false); markSubmitStarted(job.id, false); return stop("Ta boîte refuse le mot de passe enregistré. Relie-la à nouveau dans « E-mails », puis reprends.") }
     // Connexion impossible ou refus net du serveur : rien n'est parti, on peut relancer sans risque de doublon.
     if (code.responseCode || ['ECONNECTION', 'ECONNREFUSED', 'EDNS', 'EENVELOPE', 'EAUTH', 'ESOCKET'].includes(code.code ?? '')) { markSubmitStarted(job.id, false); logEvent(job.id, `L'e-mail n'est pas parti${code.responseCode ? ` : refusé par le serveur (code ${code.responseCode})` : ''}`); setStatus(job.id, 'failed') }
     else if (sending) setStatus(job.id, 'needs_you', { asks: [{ type: 'human', label: "La connexion s'est coupée pendant l'envoi de l'e-mail. Il est peut-être arrivé." }] })

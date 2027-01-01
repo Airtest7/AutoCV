@@ -9,7 +9,7 @@ export function AuthForm() {
   const up = mode === 'up', go = up ? t('Créer mon dossier', 'Create my file') : t('Me connecter', 'Sign in')
   return (
     <form className="acces" action={action} aria-label={go}>
-      <input type="hidden" name="mode" value={mode} />
+      <h2>{up ? t('Commence ton dossier', 'Start your file') : t('Content de te revoir', 'Welcome back')}</h2><input type="hidden" name="mode" value={mode} />
       <label className="champ">E-mail<input name="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></label>
       <label className="champ">{up ? t('Mot de passe, 10 caractères ou plus', 'Password, 10 characters or more') : t('Mot de passe', 'Password')}<input name="password" type="password" minLength={up ? 10 : undefined} autoComplete={up ? 'new-password' : 'current-password'} required /></label>
       {error && <p className="ko petit" role="alert">{t(error)}</p>}

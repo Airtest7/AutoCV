@@ -10,22 +10,28 @@ export async function pdfText(data: Buffer) {
   } catch { return '' }
 }
 
-/** Texte et mise en page : les morceaux d'une même ligne, séparés là où il y a un vrai blanc. */
+type Item = Awaited<ReturnType<typeof extractTextItems>>['items'][number]
+/** Morceaux d'une même ligne, séparés là où il y a un vrai blanc. */
+function pageLines(page: Item): Line[] {
+  const rows: { y: number; size: number; items: Item }[] = []
+  for (const it of page.filter(i => i.str.trim())) { const size = it.fontSize || 10, row = rows.find(r => Math.abs(r.y - it.y) < Math.min(r.size, size) * .45); if (row) row.items.push(it); else rows.push({ y: it.y, size, items: [it] }) }
+  return rows.sort((a, b) => b.y - a.y).map(({ items, size }) => {
+    const line: Cell[] = []
+    for (const it of items.sort((a, b) => a.x - b.x)) { const last = line.at(-1), gap = last ? it.x - last.x - last.w : Infinity; if (last && gap < size * .9) { last.text += (gap > size * .12 ? ' ' : '') + it.str.trim(); last.w = it.x + it.width - last.x } else line.push({ x: it.x, w: it.width, text: it.str.trim() }) }
+    return line
+  })
+}
+/** Texte et mise en page d'un PDF, page par page. */
+export async function pdfPages(data: Buffer): Promise<{ text: string; lines: Line[] }[]> {
+  let texts: string[]
+  try { texts = (await extractText(await getDocumentProxy(new Uint8Array(data)), { mergePages: false })).text.map(x => x.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n')) } catch { return [] }
+  if (!texts.some(t => t.trim())) return texts.map(text => ({ text, lines: [] }))
+  try { const { items } = await extractTextItems(new Uint8Array(data)); return texts.map((text, i) => ({ text, lines: pageLines(items[i] ?? []) })) } catch { return texts.map(text => ({ text, lines: textLines(text) })) }
+}
+/** Le même, pour toute la pièce. */
 export async function pdfRead(data: Buffer): Promise<{ text: string; lines: Line[] }> {
-  const text = await pdfText(data), lines: Line[] = []
-  if (!text.trim()) return { text, lines }
-  try {
-    for (const page of (await extractTextItems(new Uint8Array(data))).items) {
-      const rows: { y: number; size: number; items: typeof page }[] = []
-      for (const it of page.filter(i => i.str.trim())) { const size = it.fontSize || 10, row = rows.find(r => Math.abs(r.y - it.y) < Math.min(r.size, size) * .45); if (row) row.items.push(it); else rows.push({ y: it.y, size, items: [it] }) }
-      for (const { items, size } of rows.sort((a, b) => b.y - a.y)) {
-        const line: Cell[] = []
-        for (const it of items.sort((a, b) => a.x - b.x)) { const last = line.at(-1), gap = last ? it.x - last.x - last.w : Infinity; if (last && gap < size * .9) { last.text += (gap > size * .12 ? ' ' : '') + it.str.trim(); last.w = it.x + it.width - last.x } else line.push({ x: it.x, w: it.width, text: it.str.trim() }) }
-        lines.push(line)
-      }
-    }
-  } catch { return { text, lines: textLines(text) } }
-  return { text, lines }
+  const pages = await pdfPages(data)
+  return { text: pages.map(p => p.text).join('\n'), lines: pages.flatMap(p => p.lines) }
 }
 
 /** Type réel du fichier d'après ses premiers octets, quel que soit son nom. */
@@ -36,7 +42,7 @@ export function sniff(d: Buffer) {
   return null
 }
 
-const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+export const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const NAME_RULES: [DocKind, RegExp][] = [
   ['incident', /incident|accident/], ['casier', /casier|criminal|police (check|certificate)/], ['travail', /\bvisa\b|permis de travail|work permit|titre de sejour/],
   ['qualification', /type rating|qualification de type/], ['heures', /attestation.*heures|hours? (certificate|statement)/], ['photo', /photo d ?identite|passport photo|\bportrait\b/],
@@ -45,25 +51,17 @@ const NAME_RULES: [DocKind, RegExp][] = [
   ['carnet', /carnet|log ?book/], ['atpl', /atpl/], ['anglais', /toeic|toefl|ielts|fcl ?055|english|anglais|\belp\b/], ['passeport', /passe?port/],
   ['diplome', /diplome|degree|\bbac\b|bachelor|master/], ['licence', /licen[cs]e|\bcpl\b|\bfcl\b/],
 ]
-const TEXT_RULES: [DocKind, RegExp][] = [
-  ['lettre', /(madame|monsieur|dear (sir|madam|hiring|recruit))[\s\S]{100,}(sinceres|cordialement|sincerely|regards|disposition)/],
-  ['medical', /medical certificate|certificat medical/], ['uprt', /upset prevention/], ['mcc', /certificate[\s\S]{0,200}multi.?crew cooperation/],
-  ['cv', /experience[\s\S]*(formation|education|competences|skills)|(formation|education)[\s\S]*experience/], ['passeport', /passport|passeport/],
-  ['atpl', /air law[\s\S]*meteorology/], ['licence', /flight crew licen[cs]e|licence de pilote/],
-]
 // Un CV parle de plusieurs choses à la fois et donne une adresse e-mail. Il cite aussi le médical ou la licence, donc on le cherche avant eux.
 const CV_TOPICS = [/experience|employment|parcours|career/, /formation|education|training|diplome/, /flight (time|hours|experience)|heures de vol|total time|\btt\b|hours|\bheures\b/, /langues?\b|languages?\b/, /licen[cs]es?|certificates|qualifications|ratings/, /competences|skills|interets|interests|references|profil\b|profile|summary|objective/]
-const looksLikeCv = (t: string) => {
+export const looksLikeCv = (t: string) => {
   const topics = CV_TOPICS.filter(r => r.test(t)).length
   if (topics >= 4 || (topics >= 3 && /[\w.+-]+@[\w-]+\.\w/.test(t))) return true
   // Un CV de pilote réduit à l'essentiel : sa licence et ses heures détaillées. Une licence n'a pas d'heures, un carnet se nomme lui-même.
   if (/log ?book|carnet de vol/.test(t) || !/licen[cs]e|\b(?:atpl?|cpl|mpl)\b|airline transport|commercial pilot/.test(t)) return false
   const h = hoursFrom(textLines(t)); return [h.totalHours, h.picHours, ...Object.values(h.totals ?? {}), ...Object.values(h.extras ?? {}), ...(h.types ?? [])].filter(x => x != null).length >= 4
 }
-export function classify(filename: string, text: string): DocKind {
-  const name = plain(filename).replace(/\.\w+$/, '').replace(/[_\-.]+/g, ' '), body = plain(text)
-  return NAME_RULES.find(([, r]) => r.test(name))?.[0] ?? (TEXT_RULES[0][1].test(body) ? 'lettre' : looksLikeCv(body) ? 'cv' : TEXT_RULES.find(([, r]) => r.test(body))?.[0]) ?? 'autre'
-}
+/** Type annoncé par le nom du fichier. */
+export const nameKind = (filename: string): DocKind | undefined => { const name = plain(filename).replace(/\.\w+$/, '').replace(/[_\-.]+/g, ' '); return NAME_RULES.find(([, r]) => r.test(name))?.[0] }
 
 /** Date écrite en chiffres, au format AAAA-MM-JJ. Vide si elle n'existe pas. */
 export const iso = (s: string) => {
@@ -71,6 +69,14 @@ export const iso = (s: string) => {
   if (!m) return ''
   const [y, mo, d] = m[1].length === 4 ? [m[1], m[2], m[3]] : [m[3], m[2], m[1]], t = new Date(Date.UTC(+y, +mo - 1, +d))
   return t.getUTCMonth() === +mo - 1 && t.getUTCDate() === +d ? `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}` : ''
+}
+const MONTHS: [string, number][] = [['jan', 1], ['fe[bv]', 2], ['mar', 3], ['a[pv][rv]', 4], ['ma[iy]', 5], ['jun|juin', 6], ['jul|juil', 7], ['aug|aou', 8], ['sep', 9], ['oct', 10], ['nov', 11], ['dec', 12]]
+/** Toutes les dates d'un texte sans accents, et leur place. */
+export function datesIn(t: string): { at: number; date: string }[] {
+  const out: { at: number; date: string }[] = []
+  for (const m of t.matchAll(/\b(\d{4}-\d{2}-\d{2}|\d{1,2} ?[./-] ?\d{1,2} ?[./-] ?\d{4}|\d{1,2} \d{1,2} \d{4})\b/g)) { const date = iso(m[1].replace(/ ?([./-]) ?/g, '$1')); if (date) out.push({ at: m.index, date }) }
+  for (const m of t.matchAll(/\b(\d{1,2})[ .-]{0,2}([a-z]{3,9})\.?[ .-]{0,2}(\d{4})\b/g)) { const mo = MONTHS.find(([r]) => new RegExp(`^(?:${r})`).test(m[2]))?.[1], date = mo ? iso(`${m[1]}/${mo}/${m[3]}`) : ''; if (date) out.push({ at: m.index, date }) }
+  return out.sort((a, b) => a.at - b.at)
 }
 const AUTHORITY: [string, string][] = [['EASA', '\\beasa\\b|part.?fcl|\\bdgac\\b|\\blba\\b'], ['UK CAA', '\\buk ?-?caa\\b|uk part.?fcl|\\buk atpl|\\buk cpl'], ['FAA', '\\bfaa\\b'], ['Transports Canada', 'transport canada|transports canada|\\btcca\\b'], ['CASA', '\\bcasa\\b(?! ?\\d)'], ['CAA NZ', 'caa ?nz|nzcaa|new zealand caa'], ['GCAA', '\\bgcaa\\b'], ['GACA', '\\bgaca\\b'], ['QCAA', '\\bqcaa\\b'], ['SACAA', '\\bsacaa\\b'],
   ['DGCA (Inde)', 'dgca'], ['CAAS', '\\bcaas\\b'], ['HKCAD', 'hkcad|hong kong cad'], ['CAAC', '\\bcaac\\b'], ['JCAB', '\\bjcab\\b'], ['KOCA', '\\bkoca\\b'], ['CAAT', '\\bcaat\\b'], ['CAAP', '\\bcaap\\b'], ['CAAM', '\\bcaam\\b'], ['CAAV', '\\bcaav\\b'], ['ANAC (Brésil)', '\\banac\\b'], ['AFAC', '\\bafac\\b']]
@@ -102,14 +108,24 @@ export function readCv(raw: string, lines: Line[] = textLines(raw)): Partial<Pro
   const atpl = /\batpl\b(?! ?\(?(?:a\))? ?(?:theor|frozen|gele|subject|exam|credit|knowledge))(?<!(?:frozen|theorie|theory|theorique) atpl)|airline transport pilot(?! (?:written|knowledge|theor))|\batp\b(?= ?(?:certificate|multi|mel|amel|,|\n|-|\/|$))/.test(t)
   const type = atpl && !/\bcpl\b|commercial pilot/.test(t) ? 'ATPL' : /\bcpl\b|commercial pilot (?:licen[cs]e|certificate)|commercial pilot,|licence de pilote professionnel/.test(t) ? 'CPL' : /\bmpl\b|multi.?crew pilot licen/.test(t) ? 'MPL' : atpl ? 'ATPL' : null
   if (type && authority) out.licences = [{ type, authority }]
-  if (/\b(me ?\/? ?ir|ir ?\/? ?me|ir ?\/? ?mep?|mep ?\/? ?ir|ir ?\(?me\)?)\b|multi.?engine instrument|instrument.{0,12}multi.?engine|\bamel\b[^\n]{0,40}instrument|instrument (?:rating|airplane)[^\n]{0,40}\bamel\b/.test(t)) out.ir = 'me'
-  else if (/\b(se ?\/? ?ir|ir ?\/? ?sep?)\b|single.?engine instrument/.test(t)) out.ir = 'se'
+  if (/\b(me ?\/? ?ir|ir ?\/? ?me|ir ?\/? ?mep?|mep ?\/? ?ir|ir ?\(?me\)?|ir ?\(a\)[ /-]{0,3}me)\b|multi.?engine instrument|instrument.{0,12}multi.?engine|\bamel\b[^\n]{0,40}instrument|instrument (?:rating|airplane)[^\n]{0,40}\bamel\b/.test(t)) out.ir = 'me'
+  else if (/\b(se ?\/? ?ir|ir ?\/? ?sep?|ir ?\(a\)[ /-]{0,3}se)\b|single.?engine instrument/.test(t)) out.ir = 'se'
   if (/atpl ?(\(a\) )?(theor|frozen|gele|subjects|exams)|frozen atpl|atpl gele|theorie atpl|atp (?:written|knowledge)|atp.?ctp/.test(t)) out.atplTheory = true
   if (/\buprt\b/.test(t)) out.uprt = true
   if (/\baps\b/.test(t)) out.mcc = 'aps'; else if (/\bmcc\b|multi.?crew co.?operation/.test(t)) out.mcc = 'mcc'
   const med = t.match(/(?:medical|medecin|medicale?)[^\n]{0,20}class(?:e)? ?([123])|class(?:e)? ?([123])[^\n]{0,20}(?:medical|medicale)/), ord = t.match(/\b(first|second|third|1st|2nd|3rd).class[^\n]{0,6}(?:medical|faa)/)
   const cls = med?.[1] ?? med?.[2] ?? (ord && { f: '1', '1': '1', s: '2', '2': '2', t: '3', '3': '3' }[ord[1][0]])
   if (cls) out.medical = { cls: cls as '1', expires: '', expiresSingle: '', limits: [] }
+  const average = t.match(/atpl[^\n]{0,40}(?:moyenne|average|avg)[^\d\n]{0,12}(\d{2,3}(?:[.,]\d{1,2})?) ?%/)?.[1]; if (average && Number(average.replace(',', '.')) <= 100) out.atplAverage = Number(average.replace(',', '.'))
+  // « IR/ME valide jusqu'au 30/06/2027 » : la date va au sujet cité juste avant elle.
+  for (const { at, date } of datesIn(t)) {
+    const before = t.slice(Math.max(0, at - 80), at).split('\n').at(-1)!; if (!/(?:valid\w*|valable|expir\w*|jusqu.{0,4}|until|\bexp\b)[^\d]{0,14}$/.test(before)) continue
+    // 04/07 n'a pas le même sens en Europe et aux États-Unis : dans le doute, rien.
+    const raw = t.slice(at, at + 12).match(/^(\d{1,2})[./ -](\d{1,2})[./ -]/); if (authority === 'FAA' && raw && raw[1] !== raw[2]) continue
+    const [topic] = [['medical', /medical|class(?:e)? ?[12]\b/g], ['ir', /\bir\b|\bir ?\(|instrument/g], ['english', /anglais|english|oaci|icao|fcl.?055/g]].map(([k, r]) => [k, [...before.matchAll(r as RegExp)].at(-1)?.index ?? -1] as const).sort((a, b) => b[1] - a[1])
+    if (topic[1] < 0) continue
+    if (topic[0] === 'medical' && out.medical) out.medical.expires ||= date; else if (topic[0] === 'ir' && out.ir) out.irExpires ??= date; else if (topic[0] === 'english') out.englishExpires ??= date
+  }
   if (/\b(integrated|integree?)\b|part 141/.test(t)) out.training = 'integrated'; else if (/\b(modular|modulaire)\b/.test(t)) out.training = 'modular'
   const ratings = RATING.filter(([, r]) => new RegExp(`(?:${r})`).test(t)).map(([k]) => k); if (ratings.length) out.ratings = ratings
   const born = t.match(/(?:date of birth|birth ?date|\bd\.?o\.?b\b|nee? le|date de naissance|born(?: on)?)[^\d\n]{0,6}(\d{1,2}[./ -]\d{1,2}[./ -]\d{4}|\d{4}-\d{2}-\d{2})/)?.[1]
@@ -133,7 +149,7 @@ const empty = (v: unknown) => v === null || v === undefined || v === '' || (Arra
  * Complète le profil. Une valeur saisie par le candidat n'est jamais écrasée ;
  * une valeur lue dans une ancienne pièce est remplacée par la plus récente, sauf si l'ancienne fait davantage foi.
  */
-const RANK: Partial<Record<DocKind, number>> = { carnet: 3, licence: 3, medical: 3, heures: 2 }
+const RANK: Partial<Record<DocKind, number>> = { carnet: 3, licence: 3, medical: 3, passeport: 3, heures: 2, mcc: 2, uprt: 2, atpl: 2, anglais: 2, qualification: 2 }
 export function mergeProfile(p: Profile, found: Partial<Profile>, source?: { name: string; kind: DocKind }) {
   const next: Profile = structuredClone(p), filled: string[] = []
   const put = (path: string, obj: any, key: string, v: unknown) => {

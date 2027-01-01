@@ -1,9 +1,11 @@
 'use client'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { useT } from './Lang'
 
 export const Check = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 5" /></svg>
-export const Tile = ({ code }: { code: string }) => <span className="tuile" aria-hidden="true">{code}</span>
+/** Chaque compagnie garde toujours la même teinte, tirée de son code. */
+const HUES = [212, 198, 176, 152, 32, 14, 344, 268, 236]
+export const Tile = ({ code }: { code: string }) => <span className="tuile" aria-hidden="true" style={{ '--h': HUES[[...code].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % HUES.length] } as CSSProperties}>{code}</span>
 
 export function Segments<T extends string>({ value, options, onPick, label }: { value: T; options: [T, string][]; onPick: (v: T) => void; label: string }) {
   return <div className="segments" role="group" aria-label={label}>{options.map(([v, text]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => onPick(v)}>{text}</button>)}</div>

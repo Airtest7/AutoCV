@@ -8,7 +8,7 @@ import { NAME } from '../lib/brand'
 import { cleanCv, parseCv, type Cv } from '../lib/cv'
 import { renderCv } from '../lib/render'
 import { cleanStyle, type Style } from '../lib/style'
-import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, setDocLabel, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
+import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocInfo, setDocKind, setDocLabel, finishRead, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
 import { companyKey } from '../lib/contacts'
 import { cleanMail, isEmail, type Mail } from '../lib/mail'
@@ -16,15 +16,15 @@ import { checkDrafts, imapProblem } from '../lib/drafts'
 import { providerOf, SERVERS } from '../lib/providers'
 import { sendVia, serverProblem, smtpProblem } from '../lib/smtp'
 import { canApply } from '../lib/ready'
-import { READABLE } from '../lib/read'
-import { classify, iso, mergeProfile, pdfRead, readCv, sniff } from '../lib/extract'
+import { learn, letterLanguage, newCv, rejoin } from '../lib/intake'
+import { LEARNED } from '../lib/read'
+import { groupPages, recognize } from '../lib/recognize'
+import { iso, pdfPages, sniff } from '../lib/extract'
 import { aiReady } from '../lib/tailor'
 import { DOC_KINDS, emptyProfile, STAGES, type DocKind, type MailMode, type Profile, type Stage, type Track } from '../lib/types'
 
 const MAX = 10 * 1024 * 1024
 const isLang = (l: unknown): l is 'fr' | 'en' => l === 'fr' || l === 'en', isDay = (d: unknown): d is string => typeof d === 'string' && (d === '' || !!iso(d))
-/** Langue d'une lettre, quand son texte le dit clairement. */
-const letterLanguage = (text: string) => { const f = /madame|monsieur|motivation|cordialement|salutations/i.test(text), e = /dear |sincerely|regards|application|yours/i.test(text); return f === e ? null : f ? 'fr' : 'en' }
 /** Nom d'une pièce jointe : pas de caractère refusé par un système de fichiers. */
 const docLabel = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100)
 const isKind = (k: unknown): k is DocKind => typeof k === 'string' && k in DOC_KINDS
@@ -37,21 +37,21 @@ export async function authenticate(_: string | null, form: FormData): Promise<st
 }
 export async function logout() { await closeSession(); redirect('/') }
 
-export type DropResult = { added: { id: string; name: string; kind: DocKind }[]; refused: { name: string; why: string }[]; filled: string[]; reading: number }
+export type DropResult = { added: { id: string; name: string; kind: DocKind }[]; refused: { name: string; why: string }[] }
 export async function dropFiles(form: FormData): Promise<DropResult> {
   const user = await requireUser()
   const offerId = form.get('offerId') ? String(form.get('offerId')) : null
   if (offerId && !offerFor(user.id, offerId)) throw new Error('Offre inconnue')
-  const res: DropResult = { added: [], refused: [], filled: [], reading: 0 }
+  const res: DropResult = { added: [], refused: [] }
   for (const file of form.getAll('files')) {
     if (!(file instanceof File)) continue
     const name = file.name.replace(/[\u0000-\u001f/\\"]/g, '_').slice(-120)
     if (file.size > MAX) { res.refused.push({ name, why: 'plus de 10 Mo' }); continue }
     const data = Buffer.from(await file.arrayBuffer()), mime = sniff(data)
     if (!mime) { res.refused.push({ name, why: 'format non pris en charge (PDF, JPG ou PNG)' }); continue }
-    const { text, lines } = mime === 'application/pdf' ? await pdfRead(data) : { text: '', lines: [] }
+    const pages = mime === 'application/pdf' ? await pdfPages(data) : [], text = pages.map(p => p.text).join('\n'), lines = pages.flatMap(p => p.lines)
     const forced = form.get('kind')
-    const kind = isKind(forced) ? forced : classify(name, text)
+    const kind = isKind(forced) ? forced : recognize(name, text).kind
     // Un nouveau fichier pour cette offre remplace la version précédente.
     if (kind === 'cv' && offerId) { dropOfferFile(user.id, offerId, 'cv'); saveCv(user.id, offerId, null) }
     if (kind === 'lettre' && offerId) dropOfferFile(user.id, offerId, 'lettre')
@@ -60,13 +60,13 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
     if (kind === 'lettre' && !offerId && isLang(said)) for (const d of listDocs(user.id)) if (d.kind === 'lettre' && !d.offerId && d.lang === said) removeDoc(user.id, d.id)
     const id = addDoc(user.id, { kind, filename: name, mime, offerId, lang, label: kind === 'perso' ? docLabel(name.replace(/\.[a-z0-9]{2,4}$/i, '')) : null }, data)
     res.added.push({ id, name, kind })
-    // Un nouveau fichier prend la place du CV créé ici, dont le contenu reste en mémoire.
-    if (kind === 'cv' && !offerId) { for (const d of listDocs(user.id)) if (d.made && !d.offerId) removeDoc(user.id, d.id); saveCv(user.id, '', null) }
-    if (kind === 'cv' && !offerId && text) {
-      const profile = editProfile(user.id, p => { const m = mergeProfile(p, readCv(text, lines), { name, kind }); res.filled.push(...m.filled); return m.profile })
-      saveCv(user.id, '', parseCv(text, profile))
-    } else if (!offerId && (READABLE.includes(kind) || (kind === 'autre' && !text))) { requestRead(user.id, id, 'local'); res.reading++ }
-    if (kind === 'lettre' && !offerId && lang && text.trim().length > 200 && !getLetters(user.id)[lang === 'fr' ? '' : 'en']) saveLetter(user.id, lang === 'fr' ? '' : 'en', text.trim())
+    if (offerId) continue
+    if (kind === 'cv') newCv(user.id, id)
+    // Un CV en texte est lu tout de suite. Le reste passe par l'agent, qui lit aussi les images et sépare les PDF qui réunissent plusieurs pièces.
+    const several = !isKind(forced) && pages.length > 1 && (pages.some(p => p.text.trim().length < 40) || groupPages(pages.map(p => p.text)).length > 1)
+    if (kind === 'cv' && text.trim() && !several) { requestRead(user.id, id, 'local'); finishRead(id, 'done', learn(user.id, listDocs(user.id).find(d => d.id === id)!, kind, text, lines, false)) }
+    else if (!isKind(forced)) requestRead(user.id, id, 'tri')
+    else if (LEARNED.includes(kind)) requestRead(user.id, id, 'local')
   }
   revalidatePath('/', 'layout')
   return res
@@ -76,7 +76,9 @@ function forgetCv(userId: string, id: string, kind?: DocKind) {
   const d = listDocs(userId).find(x => x.id === id)
   if (d && !d.offerId && (d.kind === 'cv' || kind === 'cv')) saveCv(userId, '', null)
 }
-export async function changeKind(id: string, kind: DocKind) { const u = await requireUser(); if (isKind(kind)) { forgetCv(u.id, id, kind); setDocKind(u.id, id, kind) } revalidatePath('/', 'layout') }
+export async function changeKind(id: string, kind: DocKind) { const u = await requireUser(); if (isKind(kind)) { forgetCv(u.id, id, kind); setDocKind(u.id, id, kind); if (kind === 'cv') newCv(u.id, id); setDocInfo(u.id, id, null); if (LEARNED.includes(kind)) requestRead(u.id, id, 'local') } revalidatePath('/', 'layout') }
+/** Le candidat préfère garder son PDF entier. */
+export async function keepWhole(part: string) { const u = await requireUser(); await rejoin(u.id, String(part)); revalidatePath('/', 'layout') }
 /** Le candidat nomme son fichier comme il veut : c'est le nom que la compagnie verra. */
 export async function renameDoc(id: string, label: string) { const u = await requireUser(), name = docLabel(label); if (name) setDocLabel(u.id, id, name); revalidatePath('/', 'layout') }
 export async function deleteDoc(id: string) { const u = await requireUser(); forgetCv(u.id, id); removeDoc(u.id, id); revalidatePath('/', 'layout') }
