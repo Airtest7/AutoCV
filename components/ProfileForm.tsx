@@ -3,19 +3,19 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react'
 import { confirmRead, readPiece, updateProfile } from '../app/actions'
 import type { ReadState } from '../lib/db'
+import { AIRCRAFT, findAircraft } from '../lib/aircraft'
 import { LANG } from '../lib/eligibility'
-import { hoursOf, hourWarnings, placed } from '../lib/profile'
-import { DOC_KINDS, EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, type DocKind, type Extra, type HourCol, type HourRow, type Licence, type LicenceType, type Metric, type Profile, type Rating, type TypeRating } from '../lib/types'
+import { grid, hoursOf, hourWarnings, implied, placed, typeHours, typeRow } from '../lib/profile'
+import { AUTHORITIES, DOC_KINDS, EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, type DocKind, type Extra, type HourCol, type HourRow, type Licence, type LicenceType, type Metric, type Profile, type Rating, type TypeRating } from '../lib/types'
+import { useT } from './Lang'
 import { Segments } from './ui'
 
 type Country = { code: string; name: string }
 export type Piece = { id: string; name: string; kind: DocKind; read: ReadState | null }
-const AUTHORITIES = ['EASA', 'UK CAA', 'FAA', 'CASA', 'Transports Canada', 'GCAA', 'SACAA', 'DGCA', 'ANAC', 'Autre']
-const AIRCRAFT: [string, '23' | '25'][] = [['A220', '25'], ['A320', '25'], ['A330', '25'], ['A350', '25'], ['ATR 42/72', '25'], ['B737', '25'], ['B747', '25'], ['B757/767', '25'], ['B777/787', '25'], ['CRJ', '25'], ['DHC-8', '25'], ['E170/190', '25'], ['Falcon 2000', '25'], ['Global Express', '25'], ['Challenger 300', '25'], ['C560XL', '25'],
-  ['B1900', '23'], ['BE90/200/300', '23'], ['C208', '23'], ['C510', '23'], ['C525', '23'], ['DHC-6', '23'], ['Do 228', '23'], ['EMB-500', '23'], ['EMB-505', '23'], ['HA-420', '23'], ['PC-12', '23'], ['PC-24', '23'], ['SW4 Metro', '23'], ['TBM', '23']]
-const DERIVED: [Metric, string][] = [['se', 'SE'], ['me', 'ME'], ['picMe', 'ME, CDB'], ['turbine', 'Turbine'], ['cs23', 'CS-23 et léger'], ['cs25', 'CS-25']]
-const fmt = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
-const GROUPS = [['identite', 'Identité'], ['licences', 'Licences'], ['heures', 'Heures'], ['medical', 'Médical'], ['divers', 'Divers']] as const
+/** Totaux proposés d'un coup d'œil. Chacun se calcule seul dès que les heures par avion sont connues. */
+const TOTALS: [Metric, string, string][] = [['se', 'Monomoteur (SE)', 'Single-engine (SE)'], ['me', 'Multimoteur (ME)', 'Multi-engine (ME)'], ['picMe', 'Multimoteur, CDB', 'Multi-engine PIC'], ['turbine', 'Turbine', 'Turbine'], ['picTurbine', 'Turbine, CDB', 'Turbine PIC (TPIC)'], ['jet', 'Jet', 'Jet'], ['cs23', 'CS-23 et léger', 'CS-23 / Part 23'], ['cs25', 'CS-25', 'CS-25 / Part 25']]
+const ROLES: [Metric, string, string][] = [['sic', 'Copilote', 'Second in command (SIC)'], ['picus', 'PICUS', 'PICUS'], ['dual', 'Double commande', 'Dual received']]
+const GROUPS = [['identite', 'Identité', 'Identity'], ['licences', 'Licences', 'Licences'], ['heures', 'Heures', 'Hours'], ['medical', 'Médical', 'Medical'], ['divers', 'Divers', 'Other']] as const
 type Group = (typeof GROUPS)[number][0]
 
 function Choice<T extends string | boolean>({ label, name, value, options, onPick }: { label: ReactNode; name: string; value: T | null; options: [T, string][]; onPick: (v: T) => void }) {
@@ -25,23 +25,26 @@ function Choice<T extends string | boolean>({ label, name, value, options, onPic
     </div></div>
   )
 }
-const YES_NO: [boolean, string][] = [[true, 'Oui'], [false, 'Non']]
-/** Nombre d'heures : accepte 205, 205,5 ou 205:30. */
-const parseHours = (s: string) => { const m = s.trim().match(/^(\d{1,5})(?::([0-5]\d))?(?:[.,](\d{1,2}))?$/); return m ? Math.round((Number(m[1]) + Number(m[2] ?? 0) / 60 + Number(`0.${m[3] ?? 0}`)) * 100) / 100 : null }
+/** Nombre d'heures : accepte 205, 205,5, 1 205 ou 205:30. */
+const parseHours = (raw: string) => {
+  // « 3 412,5 » comme « 3,412.5 » : une virgule suivie de trois chiffres sépare les milliers.
+  const s = raw.replace(/[\s\u00a0\u202f']/g, '').replace(/,(?=\d{3}(?!\d))/g, ''), m = s.match(/^(\d{1,5})(?::([0-5]\d))?(?:[.,](\d{1,2}))?$/)
+  return m ? Math.round((Number(m[1]) + Number(m[2] ?? 0) / 60 + Number(`0.${m[3] ?? 0}`)) * 100) / 100 : null
+}
 function Hours({ value, label, onSave, className }: { value: number | null | undefined; label: string; onSave: (n: number | null) => void; className?: string }) {
-  const shown = value === null || value === undefined ? '' : String(value).replace('.', ','), [text, setText] = useState(shown), [bad, setBad] = useState(false)
+  const t = useT(), shown = value === null || value === undefined ? '' : t.n(value), [text, setText] = useState(shown), [bad, setBad] = useState(false)
   useEffect(() => { setText(shown); setBad(false) }, [shown])
   return <input className={className} inputMode="decimal" aria-label={label} aria-invalid={bad} placeholder="0" value={text} onChange={e => setText(e.target.value)} onBlur={() => {
     const n = text.trim() ? parseHours(text) : null
     if (text.trim() && n === null) return setBad(true)
-    setBad(false); if (n !== (value ?? null)) onSave(n)
+    setBad(false); if (n !== (value ?? null)) { onSave(n); if (n === null) setText(shown) }
   }} />
 }
 
 export function ProfileForm({ profile, countries, pieces, ai }: { profile: Profile; countries: Country[]; pieces: Piece[]; ai: boolean }) {
-  const router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [all, setAll] = useState(false)
+  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [all, setAll] = useState(false)
   const busy = pieces.some(x => x.read?.status === 'queued' || x.read?.status === 'running')
-  useEffect(() => { if (!busy) return; const t = setInterval(() => router.refresh(), 1500); return () => clearInterval(t) }, [busy, router])
+  useEffect(() => { if (!busy) return; const timer = setInterval(() => router.refresh(), 1500); return () => clearInterval(timer) }, [busy, router])
   // Une lecture terminée apporte de nouvelles valeurs : on les affiche sans recharger la page.
   const read = JSON.stringify(profile.sources), last = useRef(read)
   useEffect(() => { if (last.current !== read) { last.current = read; setP(profile) } }, [read, profile])
@@ -55,14 +58,15 @@ export function ProfileForm({ profile, countries, pieces, ai }: { profile: Profi
     start(async () => { try { await updateProfile(patch); setError(false) } catch { setError(true) } })
   }
   const from = (path: string) => p.sources[path] ?? Object.entries(p.sources).find(([k]) => k.startsWith(`${path}.`))?.[1]
-  const name = (label: string, path: string) => { const s = from(path); return <span>{label}{s && <small className="lu">Lu dans {s.name}</small>}</span> }
+  const name = (label: string, path: string) => { const s = from(path); return <span>{label}{s && <small className="lu">{t('Lu dans', 'Read in')} {s.name}</small>}</span> }
+  const cases = (n: number) => t(`${n} ${n > 1 ? 'cases remplies' : 'case remplie'}`, `${n} ${n > 1 ? 'fields' : 'field'} filled`)
   const field = (k: 'firstName' | 'lastName' | 'email' | 'phone' | 'birthDate' | 'city' | 'irExpires' | 'englishExpires' | 'available', label: string, type = 'text', auto = 'off') =>
-    <label className="reglage">{name(label, k)}<input type={type} placeholder="Ajouter" autoComplete={auto} value={p[k]} onChange={e => setP({ ...p, [k]: e.target.value })} onBlur={() => p[k] !== profile[k] && save({ [k]: p[k].trim() })} /></label>
+    <label className="reglage">{name(label, k)}<input type={type} placeholder={t('Ajouter', 'Add')} autoComplete={auto} value={p[k]} onChange={e => setP({ ...p, [k]: e.target.value })} onBlur={() => p[k] !== profile[k] && save({ [k]: p[k].trim() })} /></label>
   const yesNo = (k: 'atplTheory' | 'uprt' | 'relocate', label: string) => <Choice label={name(label, k)} name={k} value={p[k]} options={YES_NO} onPick={v => save({ [k]: v })} />
   const places = (k: 'nationalities' | 'rightToWork', label: string) => (
     <div className="reglage pays"><span id={k}>{label}</span><div className="jetons">
-      {p[k].map(c => <button key={c} type="button" onClick={() => save({ [k]: p[k].filter(x => x !== c) })} aria-label={`Retirer ${countries.find(x => x.code === c)?.name}`}>{countries.find(x => x.code === c)?.name} ×</button>)}
-      <select aria-labelledby={k} value="" onChange={e => save({ [k]: [...p[k], e.target.value] })}><option value="">Ajouter un pays</option>{countries.filter(c => !p[k].includes(c.code)).map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
+      {p[k].map(c => <button key={c} type="button" onClick={() => save({ [k]: p[k].filter(x => x !== c) })} aria-label={`${t('Retirer', 'Remove')} ${countries.find(x => x.code === c)?.name}`}>{countries.find(x => x.code === c)?.name} ×</button>)}
+      <select aria-labelledby={k} value="" onChange={e => save({ [k]: [...p[k], e.target.value] })}><option value="">{t('Ajouter un pays', 'Add a country')}</option>{countries.filter(c => !p[k].includes(c.code)).map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
     </div></div>)
   const chips = <T extends string>(label: string, options: [T, string, string?][], on: T[], change: (next: T[]) => void) => (
     <div className="puces" role="group" aria-label={label}>{options.map(([k, text, title]) => <button key={k} type="button" title={title} aria-pressed={on.includes(k)} onClick={() => change(on.includes(k) ? on.filter(x => x !== k) : [...on, k])}>{text}</button>)}</div>)
@@ -73,104 +77,117 @@ export function ProfileForm({ profile, countries, pieces, ai }: { profile: Profi
     // Une licence n'est enregistrée qu'une fois complète.
     if (!keep && next.every(l => l.type && l.authority)) save({ licences: next }); else setP({ ...p, licences: next })
   }
-  const types = p.types ?? [], setType = (i: number, patch: Partial<TypeRating>) => save({ types: types.map((t, n) => (n === i ? { ...t, ...patch } : t)) })
-  const rows = (Object.keys(HOUR_ROWS) as HourRow[]).filter(r => all || r === 'sep' || r === 'mep' || Object.values(p.hours[r] ?? {}).some(Boolean))
-  const cols = Object.keys(HOUR_COLS) as HourCol[], spread = placed(p), rest = p.totalHours !== null ? Math.round((p.totalHours - spread) * 100) / 100 : 0, warnings = hourWarnings(p), count = Object.keys(p.sources).length
+  const types = p.types ?? [], setType = (i: number, patch: Partial<TypeRating>) => save({ types: types.map((x, n) => (n === i ? { ...x, ...patch } : x)) })
+  const full = grid(p), byType = typeHours(p), facts = implied(p), rows = (Object.keys(HOUR_ROWS) as HourRow[]).filter(r => all || r === 'sep' || r === 'mep' || Object.values(full[r] ?? {}).some(Boolean))
+  const cols = Object.keys(HOUR_COLS) as HourCol[], spread = placed(p), rest = p.totalHours !== null ? Math.round((p.totalHours - spread) * 100) / 100 : 0, warnings = hourWarnings(p, t), count = Object.keys(p.sources).length
+  // Un total se remplit seul dès qu'on peut le déduire. La saisie du candidat reste possible.
+  const known = (m: Metric) => { const h = hoursOf(p, m); return h && h.min > 0 ? h.min : null }
+  const typed = (m: Metric) => (m === 'total' ? p.totalHours : m === 'pic' ? p.picHours : p.totals?.[m] ?? null)
+  const total = (m: Metric, label: string) => {
+    const path = m === 'total' ? 'totalHours' : m === 'pic' ? 'picHours' : `totals.${m}`, mine = typed(m), value = known(m) ?? mine, auto = value !== null && value !== mine
+    const planes = auto ? [...new Set(Object.entries(byType).filter(([r]) => { const i = HOUR_ROWS[r as HourRow]; return m === 'total' || m === 'pic' || m === 'sic' || (m === 'me' || m === 'picMe' ? i.me : m === 'turbine' || m === 'picTurbine' ? i.turbine : m === 'jet' ? i.jet : m === 'cs25' ? i.cs25 : m === 'cs23' ? !i.cs25 : m === 'se' && !i.me) }).flatMap(([, x]) => x!.names))] : []
+    return <label className="reglage" key={m}><span>{label}{auto ? <small className="auto">{planes.length ? t(`Calculé avec tes heures ${planes.join(', ')}`, `Worked out from your ${planes.join(', ')} hours`) : t('Calculé', 'Worked out')}</small> : from(path) && <small className="lu">{t('Lu dans', 'Read in')} {from(path)!.name}</small>}</span><Hours label={label} value={value} onSave={n => save({ [path]: n })} /></label>
+  }
+  const why = (k: 'atplTheory' | 'mcc' | 'ir', label: string) => (facts.why[k] ? <span>{label}<small className="auto">{t(`Déduit de ta licence ${facts.why[k]}`, `Implied by your ${facts.why[k]} licence`)}</small></span> : name(label, k))
+  const planes = [...new Set(Object.values(byType).flatMap(x => x!.names))], fills = [...new Set(Object.keys(byType).flatMap(r => { const i = HOUR_ROWS[r as HourRow]; return [i.cs25 ? t('CS-25', 'CS-25 / Part 25') : t('CS-23', 'CS-23 / Part 23'), i.jet && 'jet', i.turbine && 'turbine', i.me && t('multimoteur', 'multi-engine'), i.cs25 && t('équipage multiple', 'multi-crew')].filter(Boolean) as string[] }))]
   const langs = Object.keys(LANG).filter(c => ['en', 'fr'].includes(c) || c in p.languages)
   const level = (code: string) => (
-    <label className="reglage" key={code}>{name(LANG[code], `languages.${code}`)}<select value={p.languages[code] ?? ''} onChange={e => save({ [`languages.${code}`]: e.target.value === '' ? null : Number(e.target.value) })}>
-      <option value="">À préciser</option><option value="0">Pas de niveau OACI</option>{[1, 2, 3].includes(p.languages[code]) && <option value={p.languages[code]}>Niveau {p.languages[code]}</option>}<option value="4">Niveau 4</option><option value="5">Niveau 5</option><option value="6">Niveau 6</option></select></label>)
+    <label className="reglage" key={code}>{name(t(LANG[code]), `languages.${code}`)}<select value={p.languages[code] ?? ''} onChange={e => save({ [`languages.${code}`]: e.target.value === '' ? null : Number(e.target.value) })}>
+      <option value="">{t('À préciser', 'Not set')}</option><option value="0">{t('Pas de niveau OACI', 'No ICAO level')}</option>{[1, 2, 3].includes(p.languages[code]) && <option value={p.languages[code]}>{t('Niveau', 'Level')} {p.languages[code]}</option>}{[4, 5, 6].map(n => <option key={n} value={n}>{t('Niveau', 'Level')} {n}</option>)}</select></label>)
 
   return (
     <div className="pile" style={{ gap: 24 }}>
       {pieces.length > 0 && <section className="carte pad pile" style={{ gap: 12 }}>
-        <div><h2>Rempli depuis tes pièces</h2><p className="petit gris">Ce qui est lisible remplit les cases vides. Ce que tu as saisi toi-même ne change jamais.</p></div>
+        <div><h2>{t('Rempli depuis tes pièces', 'Filled in from your documents')}</h2><p className="petit gris">{t('Ce qui est lisible remplit les cases vides. Ce que tu as saisi toi-même ne change jamais.', 'Anything readable fills the empty fields. What you typed yourself never changes.')}</p></div>
         <ul>{pieces.map(x => {
           const r = x.read, found = Object.values(p.sources).filter(s => s.name === x.name).length, wait = r?.status === 'queued' || r?.status === 'running'
-          return <li className="fichier" key={x.id} style={{ minHeight: 48 }}><span style={{ flex: 1, minWidth: 0 }}><b>{DOC_KINDS[x.kind]}</b><span className={`petit ${r?.status === 'error' ? 'ko' : 'gris'}`} style={{ display: 'block' }}>{wait ? 'Lecture en cours…' : r?.status === 'error' ? r.error : r?.status === 'done' ? (r.filled ? `${r.filled} ${r.filled > 1 ? 'cases remplies' : 'case remplie'}` : ai && r.mode === 'local' ? "Rien de lisible directement. L'IA peut essayer." : 'Rien de nouveau trouvé') : found ? `${found} ${found > 1 ? 'cases remplies' : 'case remplie'}` : x.name}</span></span>
-            <button className="lien" disabled={wait || pending} onClick={() => start(() => readPiece(x.id, ai))}>{ai ? "Lire avec l'IA" : r || found ? 'Relire' : 'Lire'}<span className="sr"> : {x.name}</span></button></li>
+          return <li className="fichier" key={x.id} style={{ minHeight: 48 }}><span style={{ flex: 1, minWidth: 0 }}><b>{t(DOC_KINDS[x.kind])}</b><span className={`petit ${r?.status === 'error' ? 'ko' : 'gris'}`} style={{ display: 'block' }}>{wait ? t('Lecture en cours…', 'Reading…') : r?.status === 'error' ? t(r.error ?? '') : r?.status === 'done' ? (r.filled ? cases(r.filled) : ai && r.mode === 'local' ? t("Rien de lisible directement. L'IA peut essayer.", 'Nothing readable directly. The AI can try.') : t('Rien de nouveau trouvé', 'Nothing new found')) : found ? cases(found) : x.name}</span></span>
+            <button className="lien" disabled={wait || pending} onClick={() => start(() => readPiece(x.id, ai))}>{ai ? t("Lire avec l'IA", 'Read with AI') : r || found ? t('Relire', 'Read again') : t('Lire', 'Read')}<span className="sr">{t.colon}{x.name}</span></button></li>
         })}</ul>
-        <p className="petit gris">{ai ? "La première lecture se fait sur cette machine. « Lire avec l'IA » envoie la pièce à Claude, d'Anthropic : utile pour un carnet manuscrit ou une photo." : "La lecture se fait sur cette machine. Pour un carnet manuscrit ou en tableau, il faudra activer l'IA."}</p>
+        <p className="petit gris">{ai ? t("La première lecture se fait sur cette machine. « Lire avec l'IA » envoie la pièce à Claude, d'Anthropic : utile pour un carnet manuscrit ou une photo.", 'The first reading happens on this machine. “Read with AI” sends the document to Claude, by Anthropic: useful for a handwritten logbook or a photo.') : t("La lecture se fait sur cette machine. Pour un carnet manuscrit, il faudra activer l'IA.", 'Reading happens on this machine. A handwritten logbook needs the AI to be turned on.')}</p>
       </section>}
-      {count > 0 && <div className="note ligne" style={{ display: 'flex', justifyContent: 'space-between' }} role="status"><span style={{ flex: '1 1 260px' }}><b>{count} {count > 1 ? 'valeurs viennent' : 'valeur vient'} de tes pièces.</b> Vérifie les cases marquées « Lu dans », une lecture peut se tromper.</span><button className="btn" disabled={pending} onClick={() => { setP({ ...p, sources: {} }); start(() => confirmRead()) }}>Tout est juste</button></div>}
-      {error && <p className="ko" role="alert">Ton dernier changement n'a pas été enregistré. Vérifie ta connexion et refais-le.</p>}
-      <div className="defile"><Segments label="Parties du profil" value={tab} options={GROUPS.map(([k, l]) => [k, l])} onPick={setTab} /></div>
+      {count > 0 && <div className="note ligne" style={{ display: 'flex', justifyContent: 'space-between' }} role="status"><span style={{ flex: '1 1 260px' }}><b>{t(`${count} ${count > 1 ? 'valeurs viennent' : 'valeur vient'} de tes pièces.`, `${count} ${count > 1 ? 'values come' : 'value comes'} from your documents.`)}</b> {t('Vérifie les cases marquées « Lu dans », une lecture peut se tromper.', 'Check the fields marked “Read in”, reading can make mistakes.')}</span><button className="btn" disabled={pending} onClick={() => { setP({ ...p, sources: {} }); start(() => confirmRead()) }}>{t('Tout est juste', 'All correct')}</button></div>}
+      {error && <p className="ko" role="alert">{t("Ton dernier changement n'a pas été enregistré. Vérifie ta connexion et refais-le.", 'Your last change was not saved. Check your connection and do it again.')}</p>}
+      <div className="defile"><Segments label={t('Parties du profil', 'Profile sections')} value={tab} options={GROUPS.map(([k, l, e]) => [k, t(l, e)])} onPick={setTab} /></div>
 
       {tab === 'identite' && <div className="liste">
-        {field('firstName', 'Prénom', 'text', 'given-name')}{field('lastName', 'Nom', 'text', 'family-name')}{field('email', 'E-mail', 'email', 'email')}{field('phone', 'Téléphone', 'tel', 'tel')}
-        {field('birthDate', 'Date de naissance', 'date', 'bday')}{field('city', 'Ville', 'text', 'address-level2')}
-        <label className="reglage">Pays de résidence<select value={p.country} onChange={e => save({ country: e.target.value })}><option value="">Choisir</option>{countries.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
-        {places('nationalities', 'Nationalité')}{places('rightToWork', 'Autres pays où tu peux travailler')}
+        {field('firstName', t('Prénom', 'First name'), 'text', 'given-name')}{field('lastName', t('Nom', 'Last name'), 'text', 'family-name')}{field('email', t('E-mail', 'E-mail'), 'email', 'email')}{field('phone', t('Téléphone', 'Phone'), 'tel', 'tel')}
+        {field('birthDate', t('Date de naissance', 'Date of birth'), 'date', 'bday')}{field('city', t('Ville', 'City'), 'text', 'address-level2')}
+        <label className="reglage">{t('Pays de résidence', 'Country of residence')}<select value={p.country} onChange={e => save({ country: e.target.value })}><option value="">{t('Choisir', 'Choose')}</option>{countries.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
+        {places('nationalities', t('Nationalité', 'Nationality'))}{places('rightToWork', t('Autres pays où tu peux travailler', 'Other countries where you can work'))}
       </div>}
 
       {tab === 'licences' && <>
         {licences.map((l, i) => <div className="liste" key={i}>
-          <label className="reglage">{i === 0 ? name('Licence', 'licences') : 'Autre licence'}<select value={l.type} onChange={e => setLicence(i, { type: e.target.value as LicenceType })}><option value="" disabled>Choisir</option>{['PPL', 'CPL', 'ATPL', 'MPL'].map(t => <option key={t} value={t}>{t}(A)</option>)}</select></label>
-          <label className="reglage">Autorité<select value={l.authority} onChange={e => setLicence(i, { authority: e.target.value })}><option value="" disabled>Choisir</option>{AUTHORITIES.map(a => <option key={a}>{a}</option>)}</select></label>
-          <label className="reglage">Numéro<input placeholder="Facultatif" autoComplete="off" value={l.number ?? ''} onChange={e => setLicence(i, { number: e.target.value }, true)} onBlur={() => setLicence(i, {})} /></label>
+          <label className="reglage">{i === 0 ? name(t('Licence'), 'licences') : t('Autre licence', 'Other licence')}<select value={l.type} onChange={e => setLicence(i, { type: e.target.value as LicenceType })}><option value="" disabled>{t('Choisir', 'Choose')}</option>{['PPL', 'CPL', 'ATPL', 'MPL'].map(x => <option key={x} value={x}>{l.authority === 'FAA' ? { PPL: 'Private', CPL: 'Commercial', ATPL: 'ATP', MPL: 'MPL' }[x] : `${x}(A)`}</option>)}</select></label>
+          <label className="reglage">{t('Autorité', 'Issuing authority')}<select value={l.authority} onChange={e => setLicence(i, { authority: e.target.value })}><option value="" disabled>{t('Choisir', 'Choose')}</option>{[...new Set([...AUTHORITIES, l.authority])].filter(Boolean).map(a => <option key={a} value={a}>{t(a)}</option>)}</select></label>
+          <label className="reglage">{t('Numéro', 'Number')}<input placeholder={t('Facultatif', 'Optional')} autoComplete="off" value={l.number ?? ''} onChange={e => setLicence(i, { number: e.target.value }, true)} onBlur={() => setLicence(i, {})} /></label>
         </div>)}
-        {p.licences.length > 0 && <div className="ligne" style={{ marginTop: -12 }}><button type="button" className="lien" onClick={() => setP({ ...p, licences: [...p.licences, { type: '', authority: '' } as unknown as Licence] })}>Ajouter une licence</button><button type="button" className="lien rouge" onClick={() => save({ licences: p.licences.slice(0, -1).filter(l => l.type && l.authority) })}>Retirer la dernière</button></div>}
+        {p.licences.length > 0 && <div className="ligne" style={{ marginTop: -12 }}><button type="button" className="lien" onClick={() => setP({ ...p, licences: [...p.licences, { type: '', authority: '' } as unknown as Licence] })}>{t('Ajouter une licence', 'Add a licence')}</button><button type="button" className="lien rouge" onClick={() => save({ licences: p.licences.slice(0, -1).filter(l => l.type && l.authority) })}>{t('Retirer la dernière', 'Remove the last one')}</button></div>}
         <div className="liste">
-          <Choice label={name('Qualification IR', 'ir')} name="ir" value={p.ir} options={[['none', 'Aucune'], ['se', 'IR/SE'], ['me', 'IR/ME']]} onPick={v => save({ ir: v })} />
-          {p.ir && p.ir !== 'none' && field('irExpires', 'IR valide jusqu’au', 'date')}
-          {yesNo('atplTheory', 'ATPL théorique obtenu')}
-          {p.atplTheory && <label className="reglage">Moyenne ATPL (%)<Hours label="Moyenne ATPL" value={p.atplAverage} onSave={n => save({ atplAverage: n && n <= 100 ? n : null })} /></label>}
-          <Choice label={name('MCC', 'mcc')} name="mcc" value={p.mcc} options={[['none', 'Non'], ['mcc', 'MCC'], ['aps', 'APS MCC']]} onPick={v => save({ mcc: v })} />
-          {yesNo('uprt', 'UPRT avancé')}
-          <Choice label={name('Formation', 'training')} name="training" value={p.training} options={[['integrated', 'Intégrée'], ['modular', 'Modulaire']]} onPick={v => save({ training: v })} />
+          <Choice label={why('ir', t('Qualification IR', 'Instrument rating'))} name="ir" value={facts.profile.ir} options={[['none', t('Aucune', 'None')], ['se', 'IR/SE'], ['me', 'IR/ME']]} onPick={v => save({ ir: v })} />
+          {p.ir && p.ir !== 'none' && field('irExpires', t('IR valide jusqu’au', 'Instrument rating valid until'), 'date')}
+          <Choice label={why('atplTheory', t('ATPL théorique obtenu', 'ATPL theory or ATP written passed'))} name="atplTheory" value={facts.profile.atplTheory} options={YES_NO} onPick={v => save({ atplTheory: v })} />
+          {facts.profile.atplTheory && <label className="reglage">{t('Moyenne ATPL (%)', 'ATPL average (%)')}<Hours label={t('Moyenne ATPL', 'ATPL average')} value={p.atplAverage} onSave={n => save({ atplAverage: n && n <= 100 ? n : null })} /></label>}
+          <Choice label={why('mcc', 'MCC')} name="mcc" value={facts.profile.mcc} options={[['none', t('Non', 'No')], ['mcc', 'MCC'], ['aps', 'APS MCC']]} onPick={v => save({ mcc: v })} />
+          {yesNo('uprt', t('UPRT avancé', 'Advanced UPRT'))}
+          <Choice label={name(t('Formation', 'Training'), 'training')} name="training" value={p.training} options={[['integrated', t('Intégrée', 'Integrated')], ['modular', t('Modulaire', 'Modular')]]} onPick={v => save({ training: v })} />
         </div>
-        <section><h2 className="sous">{name('Classes et autres qualifications', 'ratings')}</h2>{chips('Qualifications', Object.entries(RATINGS) as [Rating, string][], p.ratings, next => save({ ratings: next }))}</section>
-        <section><h2 className="sous">{name('Qualifications de type', 'types')}</h2>
-          <div className="liste"><Choice label="As-tu une qualification de type ?" name="types" value={p.types === null ? null : p.types.length > 0} options={YES_NO} onPick={v => save({ types: v ? (types.length ? types : [{ name: '', cs: '', pic: null, sic: null, last: '', valid: true }]) : [] })} /></div>
-          <datalist id="avions">{AIRCRAFT.map(([a]) => <option key={a} value={a} />)}</datalist>
-          {types.map((t, i) => <div className="liste" style={{ marginTop: 12 }} key={i}>
-            <label className="reglage">Avion<input list="avions" placeholder="A320, C525, PC-12…" defaultValue={t.name} key={t.name} onBlur={e => { const v = e.target.value.trim(); if (v !== t.name) setType(i, { name: v, cs: AIRCRAFT.find(([a]) => a === v)?.[1] ?? t.cs }) }} /></label>
-            <Choice label="Certification" name={`cs-${i}`} value={t.cs || null} options={[['23', 'CS-23'], ['25', 'CS-25']]} onPick={v => setType(i, { cs: v })} />
-            <label className="reglage">Heures CDB sur type<Hours label="Heures CDB sur type" value={t.pic} onSave={n => setType(i, { pic: n })} /></label>
-            <label className="reglage">Heures copilote sur type<Hours label="Heures copilote sur type" value={t.sic} onSave={n => setType(i, { sic: n })} /></label>
-            <label className="reglage">Dernier vol<input type="date" value={t.last} onChange={e => setType(i, { last: e.target.value })} /></label>
-            <div className="reglage"><label className="ligne"><input type="checkbox" checked={t.valid} onChange={e => setType(i, { valid: e.target.checked })} />En cours de validité</label><button type="button" className="lien rouge" onClick={() => save({ types: types.filter((_, n) => n !== i) })}>Retirer</button></div>
-          </div>)}
-          {types.length > 0 && <button type="button" className="lien" onClick={() => save({ types: [...types, { name: '', cs: '', pic: null, sic: null, last: '', valid: true }] })}>Ajouter un avion</button>}
+        <section><h2 className="sous">{name(t('Classes et autres qualifications', 'Classes and other ratings'), 'ratings')}</h2>{chips(t('Qualifications', 'Ratings'), (Object.entries(RATINGS) as [Rating, string][]).map(([k, l]): [Rating, string] => [k, t(l)]), p.ratings, next => save({ ratings: next }))}</section>
+        <section><h2 className="sous">{name(t('Qualifications de type', 'Type ratings'), 'types')}</h2>
+          <div className="liste"><Choice label={t('As-tu une qualification de type ?', 'Do you hold a type rating?')} name="types" value={p.types === null ? null : p.types.length > 0} options={YES_NO} onPick={v => save({ types: v ? (types.length ? types : [{ name: '', cs: '', pic: null, sic: null, last: '', valid: true }]) : [] })} /></div>
+          <datalist id="avions">{AIRCRAFT.filter(a => a.typed).map(a => <option key={a.name} value={a.name} />)}</datalist>
+          {types.map((x, i) => { const plane = findAircraft(x.name), row = typeRow(x), sum = (x.pic ?? 0) + (x.sic ?? 0); return <div className="liste" style={{ marginTop: 12 }} key={i}>
+            <label className="reglage"><span>{t('Avion', 'Aircraft')}{plane && row && <small className="auto">{t(HOUR_ROWS[row].label)}, CS-{plane.cs}</small>}</span><input list="avions" placeholder="A320, C525, PC-12…" defaultValue={x.name} key={x.name} onBlur={e => { const v = e.target.value.trim(); if (v !== x.name) setType(i, { name: v, cs: findAircraft(v)?.cs ?? x.cs }) }} /></label>
+            {!plane && x.name && <Choice label={t('Certification', 'Certification')} name={`cs-${i}`} value={x.cs || null} options={[['23', 'CS-23'], ['25', 'CS-25']]} onPick={v => setType(i, { cs: v })} />}
+            <label className="reglage">{t('Heures sur type, au total', 'Hours on type, total')}<Hours label={t('Heures sur type, au total', 'Hours on type, total')} value={Math.max(x.total ?? 0, sum) || null} onSave={n => setType(i, { total: n })} /></label>
+            <label className="reglage">{t('dont CDB', 'as PIC')}<Hours label={t('Heures CDB sur type', 'PIC hours on type')} value={x.pic} onSave={n => setType(i, { pic: n })} /></label>
+            <label className="reglage">{t('dont copilote', 'as SIC')}<Hours label={t('Heures copilote sur type', 'SIC hours on type')} value={x.sic} onSave={n => setType(i, { sic: n })} /></label>
+            <label className="reglage">{t('Dernier vol', 'Last flight')}<input type="date" value={x.last} onChange={e => setType(i, { last: e.target.value })} /></label>
+            <div className="reglage"><label className="ligne"><input type="checkbox" checked={x.valid} onChange={e => setType(i, { valid: e.target.checked })} />{t('En cours de validité', 'Current')}</label><button type="button" className="lien rouge" onClick={() => save({ types: types.filter((_, n) => n !== i) })}>{t('Retirer', 'Remove')}</button></div>
+          </div> })}
+          {types.length > 0 && <button type="button" className="lien" onClick={() => save({ types: [...types, { name: '', cs: '', pic: null, sic: null, last: '', valid: true }] })}>{t('Ajouter un avion', 'Add an aircraft')}</button>}
+          {fills.length > 0 && <p className="note" style={{ marginTop: 12 }}><span>{t(`Tes heures sur ${planes.join(', ')} remplissent déjà : ${fills.join(', ')}. Rien à ressaisir dans l'onglet Heures.`, `Your ${planes.join(', ')} hours already fill in: ${fills.join(', ')}. Nothing to retype under Hours.`)}</span></p>}
         </section></>}
 
       {tab === 'heures' && <>
-        <div className="liste">
-          <label className="reglage">{name('Total', 'totalHours')}<Hours label="Heures de vol au total" value={p.totalHours} onSave={n => save({ totalHours: n })} /></label>
-          <label className="reglage">{name('Commandant de bord (CDB)', 'picHours')}<Hours label="Heures commandant de bord" value={p.picHours} onSave={n => save({ picHours: n })} /></label>
-        </div>
-        <section><h2 className="sous">Par avion et par fonction</h2>
-          <p className="petit gris" style={{ margin: '-6px 4px 12px' }}>Chaque heure dans une seule case. « Autre » sert si tu ne connais que le total de la ligne. Tu peux écrire 32:30.</p>
+        {fills.length > 0 && <p className="note"><span>{t(`Tes heures sur ${planes.join(', ')} remplissent déjà : ${fills.join(', ')}.`, `Your ${planes.join(', ')} hours already fill in: ${fills.join(', ')}.`)}</span></p>}
+        <div><div className="liste">{total('total', t('Total', 'Total time'))}{total('pic', t('Commandant de bord (CDB)', 'Pilot in command (PIC)'))}{ROLES.map(([m, l, e]) => total(m, t(l, e)))}</div>
+          {warnings.map(w => <p className="petit ko" role="alert" style={{ padding: '8px 4px' }} key={w}>{w}</p>)}</div>
+        <section><h2 className="sous">{t('Par catégorie', 'By category')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Remplis ce que tu connais, le reste se calcule. Tu peux écrire 32:30.', 'Fill in what you know, the rest is worked out. You can type 32:30.')}</p>
+          <div className="liste">{TOTALS.map(([m, l, e]) => total(m, t(l, e)))}</div></section>
+        <section><h2 className="sous">{t('Conditions de vol', 'Flight conditions')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Ces heures sont déjà comptées dans ton total, sauf le simulateur.', 'These hours are already part of your total, except simulator time.')}</p>
+          <div className="liste">{(Object.keys(EXTRAS) as Extra[]).map(k => k === 'multiCrew' && (known(k) ?? 0) > (p.extras[k] ?? 0)
+            ? <label className="reglage" key={k}><span>{t(EXTRAS[k])}<small className="auto">{t(`Calculé avec tes heures ${planes.join(', ') || 'CS-25'}`, `Worked out from your ${planes.join(', ') || 'CS-25'} hours`)}</small></span><Hours label={t(EXTRAS[k])} value={known(k)} onSave={n => save({ [`extras.${k}`]: n })} /></label>
+            : <label className="reglage" key={k}>{name(t(EXTRAS[k]), `extras.${k}`)}<Hours label={t(EXTRAS[k])} value={p.extras[k]} onSave={n => save({ [`extras.${k}`]: n })} /></label>)}</div></section>
+        <details className="detail"><summary>{t('Détail par avion et par fonction, comme dans ton carnet', 'Breakdown by aircraft and role, as in your logbook')}</summary>
+          <p className="petit gris" style={{ margin: '0 4px 12px' }}>{t('Chaque heure dans une seule case. « Autre » sert si tu ne connais que le total de la ligne.', 'Each hour goes in one box only. Use “Other” if you only know the total of the row.')}</p>
           <div className="carte heures">
-            <div className="tete-h" aria-hidden="true"><span />{cols.map(c => <span key={c}>{HOUR_COLS[c]}</span>)}</div>
-            {rows.map(r => <div className="ligne-h" key={r}><span className="nom-h">{HOUR_ROWS[r].label} <small>{HOUR_ROWS[r].short}</small>{from(`hours.${r}`) && <small className="lu">Lu dans {from(`hours.${r}`)!.name}</small>}</span>
-              {cols.map(c => <label key={c}><span>{HOUR_COLS[c]}</span><Hours label={`${HOUR_ROWS[r].label} ${HOUR_ROWS[r].short}, ${HOUR_COLS[c]}`} value={p.hours[r]?.[c]} onSave={n => save({ [`hours.${r}.${c}`]: n })} /></label>)}</div>)}
-            {!all && rows.length < 7 && <button type="button" className="lien" style={{ padding: '0 20px' }} onClick={() => setAll(true)}>Ajouter turbine et jet</button>}
+            <div className="tete-h" aria-hidden="true"><span />{cols.map(c => <span key={c}>{t(HOUR_COLS[c])}</span>)}</div>
+            {rows.map(r => <div className="ligne-h" key={r}><span className="nom-h">{t(HOUR_ROWS[r].label)} <small>{HOUR_ROWS[r].short}</small>{byType[r] ? <small className="auto">{t('Depuis', 'From')} {byType[r]!.names.join(', ')}</small> : from(`hours.${r}`) && <small className="lu">{t('Lu dans', 'Read in')} {from(`hours.${r}`)!.name}</small>}</span>
+              {cols.map(c => <label key={c}><span>{t(HOUR_COLS[c])}</span><Hours label={`${t(HOUR_ROWS[r].label)} ${HOUR_ROWS[r].short}, ${t(HOUR_COLS[c])}`} value={full[r]?.[c]} onSave={n => save({ [`hours.${r}.${c}`]: n })} /></label>)}</div>)}
+            {!all && rows.length < 7 && <button type="button" className="lien" style={{ padding: '0 20px' }} onClick={() => setAll(true)}>{t('Ajouter turbine et jet', 'Add turbine and jet')}</button>}
           </div>
-          {spread > 0 && <dl className="calcul">{DERIVED.map(([m, label]) => { const h = hoursOf(p, m); return <div key={m}><dt>{label}</dt><dd>{h && h.min === h.max ? `${fmt(h.min)} h` : h ? `${fmt(h.min)} h au moins` : '–'}</dd></div> })}</dl>}
-          {rest > 0 && spread > 0 && <p className="petit attente" style={{ padding: '8px 4px' }}>Il te reste {fmt(rest)} h à répartir.</p>}
-          {warnings.map(w => <p className="petit ko" role="alert" style={{ padding: '8px 4px' }} key={w}>{w}</p>)}
-        </section>
-        <section><h2 className="sous">Conditions de vol</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>Ces heures sont déjà comptées dans ton total, sauf le simulateur.</p>
-          <div className="liste">{(Object.keys(EXTRAS) as Extra[]).map(k => <label className="reglage" key={k}>{name(EXTRAS[k], `extras.${k}`)}<Hours label={EXTRAS[k]} value={p.extras[k]} onSave={n => save({ [`extras.${k}`]: n })} /></label>)}</div></section></>}
+          {rest > 0 && spread > 0 && <p className="petit attente" style={{ padding: '8px 4px' }}>{t(`Il te reste ${t.n(rest)} h à répartir.`, `${t.n(rest)} h left to place.`)}</p>}
+        </details></>}
 
       {tab === 'medical' && <>
         <div className="liste">
-          <label className="reglage">{name('Classe', 'medical.cls')}<select value={p.medical.cls ?? ''} onChange={e => save({ 'medical.cls': e.target.value || null })}><option value="">Choisir</option><option value="1">Classe 1</option><option value="2">Classe 2</option><option value="3">Classe 3 (FAA)</option><option value="lapl">LAPL</option><option value="none">Aucun</option></select></label>
-          <label className="reglage">{name('Valide jusqu’au', 'medical.expires')}<input type="date" value={p.medical.expires} onChange={e => save({ 'medical.expires': e.target.value })} /></label>
-          {p.medical.cls === '1' && <label className="reglage">{name('Valide en monopilote avec passagers', 'medical.expiresSingle')}<input type="date" value={p.medical.expiresSingle} onChange={e => save({ 'medical.expiresSingle': e.target.value })} /></label>}
+          <label className="reglage">{name(t('Classe', 'Class'), 'medical.cls')}<select value={p.medical.cls ?? ''} onChange={e => save({ 'medical.cls': e.target.value || null })}><option value="">{t('Choisir', 'Choose')}</option><option value="1">{t('Classe 1', 'Class 1 / First Class')}</option><option value="2">{t('Classe 2', 'Class 2 / Second Class')}</option><option value="3">{t('Classe 3 (FAA)', 'Third Class (FAA)')}</option><option value="lapl">LAPL</option><option value="none">{t('Aucun', 'None')}</option></select></label>
+          <label className="reglage">{name(t('Valide jusqu’au', 'Valid until'), 'medical.expires')}<input type="date" value={p.medical.expires} onChange={e => save({ 'medical.expires': e.target.value })} /></label>
+          {p.medical.cls === '1' && <label className="reglage">{name(t('Valide en monopilote avec passagers', 'Valid single-pilot with passengers'), 'medical.expiresSingle')}<input type="date" value={p.medical.expiresSingle} onChange={e => save({ 'medical.expiresSingle': e.target.value })} /></label>}
         </div>
-        <section><h2 className="sous">{name('Restrictions', 'medical.limits')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>Coche les codes inscrits sur ton certificat. Aucun code : ne coche rien.</p>
-          <div className="liste">{Object.entries(MED_LIMITS).filter(([c]) => p.medical.cls !== '1' || !['OSL', 'OPL', 'ORL'].includes(c)).map(([c, label]) => <label className="reglage" style={{ minHeight: 52, cursor: 'pointer' }} key={c}><span><b>{c}</b> <span className="gris">{label}</span></span><input type="checkbox" checked={p.medical.limits.includes(c)} onChange={e => save({ 'medical.limits': e.target.checked ? [...p.medical.limits, c] : p.medical.limits.filter(x => x !== c) })} /></label>)}</div>
-          {p.medical.limits.some(l => l === 'OML' || l === 'OCL') && <p className="petit gris" style={{ padding: '10px 4px' }}>Avec {p.medical.limits.includes('OCL') ? 'OCL' : 'OML'}, les postes monopilotes sont écartés. Les postes en équipage restent ouverts.</p>}
+        <section><h2 className="sous">{name(t('Restrictions', 'Limitations'), 'medical.limits')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Coche les codes inscrits sur ton certificat. Aucun code : ne coche rien.', 'Tick the codes printed on your certificate. No code, tick nothing. FAA certificates: skip this.')}</p>
+          <div className="liste">{Object.entries(MED_LIMITS).filter(([c]) => p.medical.cls !== '1' || !['OSL', 'OPL', 'ORL'].includes(c)).map(([c, label]) => <label className="reglage" style={{ minHeight: 52, cursor: 'pointer' }} key={c}><span><b>{c}</b> <span className="gris">{t(label)}</span></span><input type="checkbox" checked={p.medical.limits.includes(c)} onChange={e => save({ 'medical.limits': e.target.checked ? [...p.medical.limits, c] : p.medical.limits.filter(x => x !== c) })} /></label>)}</div>
+          {p.medical.limits.some(l => l === 'OML' || l === 'OCL') && <p className="petit gris" style={{ padding: '10px 4px' }}>{t(`Avec ${p.medical.limits.includes('OCL') ? 'OCL' : 'OML'}, les postes monopilotes sont écartés. Les postes en équipage restent ouverts.`, `With ${p.medical.limits.includes('OCL') ? 'OCL' : 'OML'}, single-pilot jobs are ruled out. Multi-crew jobs stay open.`)}</p>}
         </section></>}
 
       {tab === 'divers' && <>
-        <section><h2 className="sous">Langues</h2><div className="liste">{langs.map(level)}{p.languages.en >= 4 && field('englishExpires', 'Anglais valide jusqu’au', 'date')}
-          <div className="reglage"><select aria-label="Ajouter une langue" value="" onChange={e => save({ [`languages.${e.target.value}`]: 4 })} style={{ textAlign: 'left', textAlignLast: 'left', color: 'var(--bleu)', maxWidth: '100%' }}><option value="">Ajouter une langue</option>{Object.entries(LANG).filter(([c]) => !langs.includes(c)).map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select></div></div></section>
-        <section><h2 className="sous">Disponibilité et autres</h2><div className="liste">{field('available', 'Disponible à partir du', 'date')}{yesNo('relocate', 'Prêt à déménager')}
-          <Choice label="Études" name="education" value={p.education} options={[['none', 'Sans bac'], ['bac', 'Bac'], ['bachelor', 'Bac+3']]} onPick={v => save({ education: v })} />
-          <label className="reglage">Taille (cm)<Hours label="Taille en centimètres" value={p.heightCm} onSave={n => save({ heightCm: n })} /></label></div></section></>}
+        <section><h2 className="sous">{t('Langues')}</h2><div className="liste">{langs.map(level)}{p.languages.en >= 4 && field('englishExpires', t('Anglais valide jusqu’au', 'English valid until'), 'date')}
+          <div className="reglage"><select aria-label={t('Ajouter une langue', 'Add a language')} value="" onChange={e => save({ [`languages.${e.target.value}`]: 4 })} style={{ textAlign: 'left', textAlignLast: 'left', color: 'var(--bleu)', maxWidth: '100%' }}><option value="">{t('Ajouter une langue', 'Add a language')}</option>{Object.entries(LANG).filter(([c]) => !langs.includes(c)).map(([c, l]) => <option key={c} value={c}>{t(l)}</option>)}</select></div></div></section>
+        <section><h2 className="sous">{t('Disponibilité et autres', 'Availability and other')}</h2><div className="liste">{field('available', t('Disponible à partir du', 'Available from'), 'date')}{yesNo('relocate', t('Prêt à déménager', 'Willing to relocate'))}
+          <Choice label={t('Études', 'Education')} name="education" value={p.education} options={[['none', t('Sans bac', 'No diploma')], ['bac', t('Bac', 'High school')], ['bachelor', t('Bac+3', 'Bachelor’s')]]} onPick={v => save({ education: v })} />
+          <label className="reglage">{t('Taille (cm)', 'Height (cm)')}<Hours label={t('Taille en centimètres', 'Height in centimetres')} value={p.heightCm} onSave={n => save({ heightCm: n })} /></label></div></section></>}
     </div>
   )
 }

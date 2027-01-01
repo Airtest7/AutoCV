@@ -156,3 +156,13 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 .courriel textarea { min-height: 260px; } .courriel .champ :is(input, textarea), .recherche .champ :is(input, select), .feuille .corps > .pile > .champ select { background: var(--carte); } .recherche { margin-bottom: 20px; } .recherche .champ :is(input, select) { border-color: #d2d2d7; }
 .texte { white-space: pre-wrap; overflow-wrap: anywhere; }
 .duo { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; }
+
+/* Suivi et calculs */
+.barre .fin { justify-self: end; display: flex; align-items: center; gap: 12px; } .lien-a { font-size: 1rem; white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; }
+.chiffres { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 0; } .chiffres > div { background: var(--carte); border-radius: var(--r); box-shadow: var(--ombre); padding: 16px 18px; } .chiffres dt { font-size: .8125rem; color: var(--texte-2); } .chiffres dd { margin: 2px 0 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.etape { min-height: 44px; border: 0; border-radius: 22px; background: var(--champ); padding: 0 12px; font-size: .9375rem; font-weight: 500; max-width: 170px; cursor: pointer; }
+.coupe { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auto { display: block; color: var(--vert); font-size: .75rem; font-weight: 400; letter-spacing: 0; } .detail > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--bleu); padding-left: 4px; }
+@media (max-width: 700px) { .chiffres { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.btn.mini { min-height: 40px; padding: 0 14px; font-size: .875rem; }
+@media (max-width: 700px) { .fichier:has(select) { flex-wrap: wrap; } .fichier:has(select) a { flex-basis: 100%; } }

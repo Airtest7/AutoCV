@@ -1,13 +1,12 @@
 import { pickDoc, type Doc } from './db'
-import { OFFERS } from './offers'
 import type { Criterion, DocKind, Offer } from './types'
 
-export type Slot = { kind: DocKind; hint: string; asked: string[]; proves: string[] }
+export type Slot = { kind: DocKind; hint: string }
 export type Section = { title: string; slots: Slot[] }
 
 const SECTIONS: [string, [DocKind, string][]][] = [
   ['Les indispensables', [
-    ['cv', 'Le même CV sert partout, et tu peux en mettre un autre pour une offre.'], ['licence', 'Toutes les pages, avec les qualifications.'],
+    ['cv', 'Le même CV sert partout, et tu peux en mettre un autre pour une offre.'], ['lettre', 'Ton fichier part tel quel. Une lettre en français et une en anglais, si tu peux.'], ['licence', 'Toutes les pages, avec les qualifications.'],
     ['medical', 'Recto et verso.'], ['carnet', 'La première page et les deux dernières.'], ['passeport', 'La page avec ta photo.'],
   ]],
   ['Ta formation', [
@@ -26,17 +25,8 @@ const PROOF: Partial<Record<DocKind, (c: Criterion) => boolean>> = {
   passeport: c => c.t === 'nationality', travail: c => c.t === 'rightToWork',
 }
 const flat = (cs: Criterion[]): Criterion[] => cs.flatMap(c => (c.t === 'anyOf' ? flat(c.options.flat()) : [c]))
-const followed = () => OFFERS.filter(o => o.status !== 'fermee')
 
-/** Pour chaque pièce : qui la réclame au dépôt, et chez qui elle justifie un critère. */
-export function checklist(): Section[] {
-  const offers = followed(), names = (f: (o: Offer) => boolean) => offers.filter(f).map(o => o.airline)
-  return SECTIONS.map(([title, slots]) => ({ title, slots: slots.map(([kind, hint]) => ({
-    kind, hint, asked: names(o => o.documents.includes(kind)),
-    proves: names(o => !o.documents.includes(kind) && flat(o.criteria).some(c => PROOF[kind]?.(c))),
-  })) }))
-}
-export function coverage(docs: Doc[]) {
-  const offers = followed()
-  return { total: offers.length, covered: offers.filter(o => o.documents.every(k => k === 'lettre' || pickDoc(docs, k, o.id))).length }
-}
+export const checklist = (): Section[] => SECTIONS.map(([title, slots]) => ({ title, slots: slots.map(([kind, hint]) => ({ kind, hint })) }))
+/** Pièces qui prouvent les critères d'une offre et que le candidat n'a pas encore déposées. Elles ne bloquent rien, la compagnie les demandera. */
+export const proofs = (o: Offer, docs: Doc[]): DocKind[] =>
+  (Object.keys(PROOF) as DocKind[]).filter(k => !o.documents.includes(k) && flat(o.criteria).some(c => PROOF[k]!(c)) && !pickDoc(docs, k, o.id))

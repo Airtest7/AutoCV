@@ -85,7 +85,8 @@ test('e-mail : modèle rempli, choix du candidat respecté, en-têtes protégés
   assert.ok(lines.some(l => l.includes('300 h de vol au total') && l.includes('90 h sur CS-25'))); assert.ok(lines.some(l => l.includes('(OML)'))); assert.deepEqual(mailLines(emptyProfile, 'fr'), [])
 })
 test('annuaire et offres bien formés', () => {
-  assert.ok(operators.length > 800); for (const [n, c, k] of operators) assert.ok(n && /^([A-Z0-9]{3})?$/.test(c) && /^[A-Z]{2}$/.test(k), n)
+  assert.ok(operators.length > 800); const list = operators as [string, string, string, string?, string?][]; for (const [n, c, k, url, mail] of list) assert.ok(n && /^([A-Z0-9]{3})?$/.test(c) && /^[A-Z]{2}$/.test(k) && (!url || /^https?:\/\//.test(url)) && (!mail || isEmail(mail)), n)
+  assert.ok(list.filter(o => o[3]).length > 300)
   assert.equal(new Set(OFFERS.map(o => o.id)).size, OFFERS.length); for (const o of OFFERS) { assert.match(o.url, /^https:/); if (o.email) assert.ok(isEmail(o.email)) }
 })
 test('heures et minutes : ni arrondi trompeur, ni décimales parasites', () => {
@@ -97,4 +98,13 @@ test('heures et minutes : ni arrondi trompeur, ni décimales parasites', () => {
 test('boîte du candidat : fournisseur reconnu, serveurs internes refusés', async () => {
   for (const [a, p] of [['a@gmail.com', 'gmail'], ['a@me.com', 'icloud'], ['a@yahoo.co.uk', 'yahoo'], ['a@hotmail.fr', 'outlook'], ['a@orange.fr', 'autre'], ['a@', null]] as const) assert.equal(providerOf(a), p)
   for (const [h, p] of [['127.0.0.1', 465], ['localhost', 465], ['10.0.0.1', 587], ['smtp.gmail.com', 25]] as const) assert.ok(await serverProblem(h, p), h)
+})
+
+test('une licence ATPL dit déjà la théorie, le MCC et l’IR', async () => {
+  const { implied } = await import('../lib/profile')
+  const of = (authority: string, more = {}) => { const p = implied({ ...emptyProfile, licences: [{ type: 'ATPL', authority }], ...more }).profile; return [p.atplTheory, p.mcc, p.ir] }
+  assert.deepEqual(of('EASA'), [true, 'mcc', 'me'])
+  assert.deepEqual(of('FAA'), [true, null, 'se'])
+  assert.deepEqual(of('FAA', { ratings: ['mepLand'] }), [true, null, 'me'])
+  assert.deepEqual(of('EASA', { ir: 'none' }), [true, 'mcc', 'none'])
 })

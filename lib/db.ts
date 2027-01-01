@@ -9,7 +9,7 @@ import type { Mail } from './mail'
 import { offerById } from './offers'
 import type { Proposal } from './tailor'
 import { normalizeProfile } from './profile'
-import { type Application, type AppStatus, type Ask, type DocKind, type Offer, type Profile } from './types'
+import { type Application, type AppStatus, type Ask, type DocKind, type Offer, type Profile, type Track } from './types'
 
 let handle: DatabaseSync | undefined
 export function db() {
@@ -34,10 +34,12 @@ export function db() {
     CREATE TABLE IF NOT EXISTS mails (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
     CREATE TABLE IF NOT EXISTS mailboxes (user_id TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE, address TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, login TEXT NOT NULL, secret BLOB NOT NULL, live INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sent (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, body BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT, airline TEXT NOT NULL, code TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, stage TEXT NOT NULL, next TEXT NOT NULL DEFAULT '', note BLOB NOT NULL, sent_on TEXT NOT NULL, history TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
   // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
-  try { handle.exec('ALTER TABLE applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0') } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
+  // « lang » dit à qui va une lettre déposée en fichier : compagnies françaises, autres, ou les deux si on ne sait pas.
+  for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT']) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
   return handle
 }
 const now = () => new Date().toISOString()
@@ -107,15 +109,15 @@ export const getSent = (userId: string): Record<string, SentMail> =>
   Object.fromEntries((db().prepare('SELECT s.* FROM sent s JOIN applications a ON a.id = s.application_id WHERE a.user_id = ?').all(userId) as Row[]).map(r => [r.application_id, JSON.parse(decrypt(Buffer.from(r.body)).toString())]))
 
 // Pièces : les fichiers sont chiffrés sur le disque.
-export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string }
-const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at })
+export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null }
+const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null })
 const pieceFile = (id: string) => join(dataDir(), 'pieces', id)
 
 export const listDocs = (userId: string) => (db().prepare('SELECT * FROM documents WHERE user_id = ? ORDER BY created_at, rowid').all(userId) as Row[]).map(toDoc)
-export function addDoc(userId: string, d: { kind: DocKind; filename: string; mime: string; offerId?: string | null }, data: Buffer) {
+export function addDoc(userId: string, d: { kind: DocKind; filename: string; mime: string; offerId?: string | null; lang?: 'fr' | 'en' | null }, data: Buffer) {
   const id = randomUUID()
   writeFileSync(pieceFile(id), encrypt(data), { mode: 0o600 })
-  db().prepare('INSERT INTO documents VALUES (?,?,?,?,?,?,?,?)').run(id, userId, d.offerId ?? null, d.kind, d.filename, d.mime, data.length, now())
+  db().prepare('INSERT INTO documents (id, user_id, offer_id, kind, filename, mime, size, created_at, lang) VALUES (?,?,?,?,?,?,?,?,?)').run(id, userId, d.offerId ?? null, d.kind, d.filename, d.mime, data.length, now(), d.lang ?? null)
   return id
 }
 export function readDoc(userId: string, id: string) {
@@ -129,6 +131,13 @@ export const setDocKind = (userId: string, id: string, kind: DocKind) => { db().
 /** La version propre à l'offre passe avant celle du dossier ; à défaut, la plus récente. */
 export const pickDoc = (docs: Doc[], kind: DocKind, offerId: string) =>
   docs.findLast(d => d.kind === kind && d.offerId === offerId) ?? docs.findLast(d => d.kind === kind && !d.offerId)
+
+/**
+ * Lettre déposée en fichier, envoyée telle quelle. Un texte écrit pour cette offre passe avant le fichier général.
+ * Un fichier dans la mauvaise langue n'est jamais envoyé.
+ */
+export const pickLetter = (docs: Doc[], letters: Record<string, string>, offerId: string, lang: 'fr' | 'en') =>
+  docs.findLast(d => d.kind === 'lettre' && d.offerId === offerId) ?? (offerId in letters ? undefined : docs.findLast(d => d.kind === 'lettre' && !d.offerId && d.lang === lang) ?? docs.findLast(d => d.kind === 'lettre' && !d.offerId && !d.lang))
 
 // Lettres : offer_id '' contient le modèle français, 'en' le modèle anglais.
 export const getLetters = (userId: string): Record<string, string> =>
@@ -145,8 +154,8 @@ export function saveCv(userId: string, offerId: string, cv: Cv | null) {
   if (cv === null) db().prepare('DELETE FROM cvs WHERE user_id = ? AND offer_id = ?').run(userId, offerId)
   else db().prepare('INSERT INTO cvs VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, JSON.stringify(cv))
 }
-/** Fichier de CV déposé pour une seule offre. */
-export const dropOfferCvFile = (userId: string, offerId: string) => { for (const d of listDocs(userId)) if (d.kind === 'cv' && d.offerId === offerId) removeDoc(userId, d.id) }
+/** Fichier de CV ou de lettre déposé pour une seule offre. */
+export const dropOfferFile = (userId: string, offerId: string, kind: 'cv' | 'lettre') => { for (const d of listDocs(userId)) if (d.kind === kind && d.offerId === offerId) removeDoc(userId, d.id) }
 
 // Propositions de l'IA : rien ne part tant que le candidat ne les a pas validées.
 export type ProposalState = { status: 'queued' | 'running' | 'ready' | 'error'; proposal: Proposal | null; error: string | null }
@@ -226,6 +235,19 @@ export function recoverJobs() {
     setStatus(r.id, 'needs_you', { asks: [{ type: 'human', label: "L'agent s'est arrêté pendant l'envoi. Vérifie sur le site de la compagnie si la candidature est bien arrivée." }] })
   }
 }
+
+// Suivi : une ligne par candidature partie, que ce soit par un agent ou par le candidat lui-même.
+const toTrack = (r: Row): Track => ({ id: r.id, offerId: r.offer_id, airline: r.airline, code: r.code, title: r.title, url: r.url, stage: r.stage, next: r.next, note: decrypt(Buffer.from(r.note)).toString(), sentOn: r.sent_on, history: JSON.parse(r.history) })
+export const listTracks = (userId: string) => (db().prepare('SELECT * FROM tracks WHERE user_id = ? ORDER BY sent_on DESC, created_at DESC').all(userId) as Row[]).map(toTrack)
+export function saveTrack(userId: string, t: Omit<Track, 'history'>) {
+  const old = db().prepare('SELECT * FROM tracks WHERE id = ?').get(t.id) as Row | undefined
+  if (old && old.user_id !== userId) return
+  const history: Track['history'] = old ? JSON.parse(old.history) : [{ at: t.sentOn, stage: 'sent' }]
+  if (history.at(-1)!.stage !== t.stage) history.push({ at: now().slice(0, 10), stage: t.stage })
+  db().prepare('INSERT INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET airline = excluded.airline, title = excluded.title, url = excluded.url, stage = excluded.stage, next = excluded.next, note = excluded.note, sent_on = excluded.sent_on, history = excluded.history')
+    .run(t.id, userId, t.offerId, t.airline, t.code, t.title, t.url, t.stage, t.next, encrypt(Buffer.from(t.note)), t.sentOn, JSON.stringify(history), now())
+}
+export const removeTrack = (userId: string, id: string) => { db().prepare('DELETE FROM tracks WHERE id = ? AND user_id = ?').run(id, userId) }
 
 // Comptes créés sur les sites carrière
 export function siteAccount(userId: string, site: string, login: string) {

@@ -1,11 +1,31 @@
-import { extractText, getDocumentProxy } from 'unpdf'
-import { HOUR_ROWS, type DocKind, type Extra, type HourRow, type Profile } from './types'
+import { extractText, extractTextItems, getDocumentProxy } from 'unpdf'
+import { findAircraft } from './aircraft'
+import { hoursFrom, textLines, type Cell, type Line } from './hours'
+import type { DocKind, HourRow, Profile, Rating, TypeRating } from './types'
 
 export async function pdfText(data: Buffer) {
   try {
     const pdf = await getDocumentProxy(new Uint8Array(data))
     return (await extractText(pdf, { mergePages: true })).text
   } catch { return '' }
+}
+
+/** Texte et mise en page : les morceaux d'une même ligne, séparés là où il y a un vrai blanc. */
+export async function pdfRead(data: Buffer): Promise<{ text: string; lines: Line[] }> {
+  const text = await pdfText(data), lines: Line[] = []
+  if (!text.trim()) return { text, lines }
+  try {
+    for (const page of (await extractTextItems(new Uint8Array(data))).items) {
+      const rows: { y: number; size: number; items: typeof page }[] = []
+      for (const it of page.filter(i => i.str.trim())) { const size = it.fontSize || 10, row = rows.find(r => Math.abs(r.y - it.y) < Math.min(r.size, size) * .45); if (row) row.items.push(it); else rows.push({ y: it.y, size, items: [it] }) }
+      for (const { items, size } of rows.sort((a, b) => b.y - a.y)) {
+        const line: Cell[] = []
+        for (const it of items.sort((a, b) => a.x - b.x)) { const last = line.at(-1), gap = last ? it.x - last.x - last.w : Infinity; if (last && gap < size * .9) { last.text += (gap > size * .12 ? ' ' : '') + it.str.trim(); last.w = it.x + it.width - last.x } else line.push({ x: it.x, w: it.width, text: it.str.trim() }) }
+        lines.push(line)
+      }
+    }
+  } catch { return { text, lines: textLines(text) } }
+  return { text, lines }
 }
 
 /** Type réel du fichier d'après ses premiers octets, quel que soit son nom. */
@@ -31,68 +51,82 @@ const TEXT_RULES: [DocKind, RegExp][] = [
   ['cv', /experience[\s\S]*(formation|education|competences|skills)|(formation|education)[\s\S]*experience/], ['passeport', /passport|passeport/],
   ['atpl', /air law[\s\S]*meteorology/], ['licence', /flight crew licen[cs]e|licence de pilote/],
 ]
+// Un CV parle de plusieurs choses à la fois et donne une adresse e-mail. Il cite aussi le médical ou la licence, donc on le cherche avant eux.
+const CV_TOPICS = [/experience|employment|parcours|career/, /formation|education|training|diplome/, /flight (time|hours|experience)|heures de vol|total time|\btt\b|hours|\bheures\b/, /langues?\b|languages?\b/, /licen[cs]es?|certificates|qualifications|ratings/, /competences|skills|interets|interests|references|profil\b|profile|summary|objective/]
+const looksLikeCv = (t: string) => {
+  const topics = CV_TOPICS.filter(r => r.test(t)).length
+  if (topics >= 4 || (topics >= 3 && /[\w.+-]+@[\w-]+\.\w/.test(t))) return true
+  // Un CV de pilote réduit à l'essentiel : sa licence et ses heures détaillées. Une licence n'a pas d'heures, un carnet se nomme lui-même.
+  if (/log ?book|carnet de vol/.test(t) || !/licen[cs]e|\b(?:atpl?|cpl|mpl)\b|airline transport|commercial pilot/.test(t)) return false
+  const h = hoursFrom(textLines(t)); return [h.totalHours, h.picHours, ...Object.values(h.totals ?? {}), ...Object.values(h.extras ?? {}), ...(h.types ?? [])].filter(x => x != null).length >= 4
+}
 export function classify(filename: string, text: string): DocKind {
-  const name = plain(filename).replace(/\.\w+$/, '').replace(/[_\-.]+/g, ' ')
-  return NAME_RULES.find(([, r]) => r.test(name))?.[0] ?? TEXT_RULES.find(([, r]) => r.test(plain(text)))?.[0] ?? 'autre'
+  const name = plain(filename).replace(/\.\w+$/, '').replace(/[_\-.]+/g, ' '), body = plain(text)
+  return NAME_RULES.find(([, r]) => r.test(name))?.[0] ?? (TEXT_RULES[0][1].test(body) ? 'lettre' : looksLikeCv(body) ? 'cv' : TEXT_RULES.find(([, r]) => r.test(body))?.[0]) ?? 'autre'
+}
+
+/** Date écrite en chiffres, au format AAAA-MM-JJ. Vide si elle n'existe pas. */
+export const iso = (s: string) => {
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) ?? s.match(/^(\d{1,2})[./ -](\d{1,2})[./ -](\d{4})$/)
+  if (!m) return ''
+  const [y, mo, d] = m[1].length === 4 ? [m[1], m[2], m[3]] : [m[3], m[2], m[1]], t = new Date(Date.UTC(+y, +mo - 1, +d))
+  return t.getUTCMonth() === +mo - 1 && t.getUTCDate() === +d ? `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}` : ''
+}
+const AUTHORITY: [string, string][] = [['EASA', '\\beasa\\b|part.?fcl|\\bdgac\\b|\\blba\\b'], ['UK CAA', '\\buk ?-?caa\\b|uk part.?fcl|\\buk atpl|\\buk cpl'], ['FAA', '\\bfaa\\b'], ['Transports Canada', 'transport canada|transports canada|\\btcca\\b'], ['CASA', '\\bcasa\\b(?! ?\\d)'], ['CAA NZ', 'caa ?nz|nzcaa|new zealand caa'], ['GCAA', '\\bgcaa\\b'], ['GACA', '\\bgaca\\b'], ['QCAA', '\\bqcaa\\b'], ['SACAA', '\\bsacaa\\b'],
+  ['DGCA (Inde)', 'dgca'], ['CAAS', '\\bcaas\\b'], ['HKCAD', 'hkcad|hong kong cad'], ['CAAC', '\\bcaac\\b'], ['JCAB', '\\bjcab\\b'], ['KOCA', '\\bkoca\\b'], ['CAAT', '\\bcaat\\b'], ['CAAP', '\\bcaap\\b'], ['CAAM', '\\bcaam\\b'], ['CAAV', '\\bcaav\\b'], ['ANAC (Brésil)', '\\banac\\b'], ['AFAC', '\\bafac\\b']]
+const RATING: [Rating, string][] = [['sepLand', '\\bsep ?\\(?(?:land|terre|l\\b)|\\basel\\b|single.?engine land'], ['sepSea', '\\bsep ?\\(?(?:sea|mer|s\\b)|\\bases\\b|single.?engine sea|seaplane rating|qualification hydravion'], ['mepLand', '\\bmep ?\\(?(?:land|terre|l\\b)|\\bamel\\b|multi.?engine land'], ['mepSea', '\\bames\\b|multi.?engine sea'], ['night', 'night rating|qualification (?:de )?vol de nuit|\\bvfr nuit|\\bvfr night'],
+  ['pbn', '\\bpbn\\b'], ['fi', '\\bfi ?\\(a\\)|\\bcfi\\b|flight instructor (?:rating|certificate)|certified flight instructor|qualification (?:d.)?instructeur'], ['iri', '\\biri\\b|\\bcfii\\b'], ['cri', '\\bcri\\b|\\bmei\\b'], ['tri', '\\btri ?\\(?a?\\)?\\b(?!.?reacteur)'], ['sfi', '\\bsfi\\b'], ['aerobatic', 'aerobatic rating|qualification voltige'], ['tailwheel', 'tail ?wheel|train classique|tail.?dragger'], ['mountain', 'mountain rating|qualification montagne'], ['tow', 'towing rating|banner tow|glider tow|remorquage'], ['drop', 'largage|parachut|skydiv|jump pilot']]
+const LANGS: [string, string][] = [['en', 'anglais|english'], ['fr', 'francais|french'], ['de', 'allemand|german|deutsch'], ['es', 'espagnol|spanish|castellano'], ['it', 'italien|italian'], ['pt', 'portugais|portuguese'], ['nl', 'neerlandais|dutch'], ['pl', 'polonais|polish'], ['ar', 'arabe|arabic'], ['ru', 'russe|russian'], ['zh', 'chinois|chinese|mandarin'], ['ja', 'japonais|japanese']]
+const NATION: [string, string][] = [['FR', 'fran[c]aise?|french|france'], ['US', 'americaine?|american|united states|usa|us\\b'], ['GB', 'britannique|british|united kingdom|uk\\b'], ['BE', 'belge|belgian|belgi'], ['CH', 'suisse|swiss'], ['DE', 'allemande?|german'], ['ES', 'espagnole?|spanish'], ['IT', 'italien|italian'], ['PT', 'portugais|portuguese'], ['NL', 'neerlandais|dutch'], ['IE', 'irlandais|irish'], ['CA', 'canadien|canadian'], ['AU', 'australien|australian'], ['NZ', 'new zealand|neo.?zelandais'], ['IN', 'indien|indian'], ['SG', 'singapour|singaporean'], ['MY', 'malaisien|malaysian'], ['ID', 'indonesien|indonesian'], ['PH', 'philippin|filipino'], ['TH', 'thai'], ['VN', 'vietnam'], ['JP', 'japonais|japanese'], ['KR', 'coreen|korean|south korean'], ['CN', 'chinois|chinese'], ['AE', 'emirien|emirati'], ['MA', 'marocaine?|moroccan'], ['TN', 'tunisien|tunisian'], ['DZ', 'algerien|algerian'], ['BR', 'bresilien|brazilian'], ['MX', 'mexicain|mexican'], ['ZA', 'sud.?africain|south african'], ['KE', 'kenyane?|kenyan'], ['GR', 'grec|greek'], ['PL', 'polonais|polish'], ['SE', 'suedois|swedish'], ['NO', 'norvegien|norwegian'], ['DK', 'danois|danish'], ['FI', 'finlandais|finnish'], ['AT', 'autrichien|austrian'], ['TR', 'turque?|turkish']]
+/** Prénom et nom, quand le CV commence par eux. */
+function nameFrom(raw: string): Partial<Profile> {
+  const line = raw.split('\n').map(l => l.trim()).filter(l => l && !/^(curriculum|cv|resume|résumé)\b/i.test(l))[0]?.replace(/^(mr|mrs|ms|mme|m\.|capt(ain)?\.?|f\/?o)\s+/i, '') ?? ''
+  const words = line.split(/\s+/)
+  if (words.length < 2 || words.length > 4 || !words.every(w => /^\p{Lu}[\p{L}'’-]*\.?$/u.test(w)) || /pilot|officer|captain|licen|profil|contact|experience|airline|aviation|commandant|copilote/i.test(line)) return {}
+  const caps = words.filter(w => !/^\p{Lu}\.?$/u.test(w) && w === w.toUpperCase()), nice = (w: string) => w.toLowerCase().replace(/(^|[-'’])\p{L}/gu, c => c.toUpperCase())
+  // « MARTIN Léa » et « Léa MARTIN » : le nom est en capitales.
+  const last = caps.length && caps.length < words.filter(w => !/^\p{Lu}\.?$/u.test(w)).length ? caps : words.slice(1).filter(w => !/^\p{Lu}\.?$/u.test(w)), first = words.filter(w => !last.includes(w) && !/^\p{Lu}\.?$/u.test(w))
+  return first.length ? { firstName: first.map(nice).join(' '), lastName: last.map(w => (w === w.toUpperCase() ? nice(w) : w)).join(' ') } : {}
 }
 
 /** Lit dans un CV ce qui est écrit noir sur blanc. Ne déduit jamais une réponse négative. */
-export function readCv(raw: string): Partial<Profile> {
+export function readCv(raw: string, lines: Line[] = textLines(raw)): Partial<Profile> {
   const t = plain(raw).replace(/[ \t\u00a0\u202f]+/g, ' ')
   const out: Partial<Profile> = {}
-  const num = (r: RegExp) => { const m = t.match(r); return m ? Number(m[1].replace(/[ .,](?=\d{3}\b)/g, '').replace(/[.,]\d+$/, '')) : null }
   const email = raw.match(/[\w.+-]+@[\w-]+\.[\w.-]+\w/)?.[0]; if (email) out.email = email
   const phone = raw.match(/\+\d[\d ().-]{7,17}\d|\b0\d(?:[ .-]?\d{2}){4}\b/)?.[0]; if (phone) out.phone = phone.trim()
-  const N = String.raw`(\d{1,2}[ .,]\d{3}|\d{2,5})`, H = String.raw` ?(?:h\b|hrs?\b|heures?\b|hours?\b)`
-  const total = num(new RegExp(String.raw`(?:total(?:es?)?(?: (?:time|flight time|flight hours|hours|heures|de vol))*|heures de vol|flight hours) ?:? ?${N}`)) ?? num(new RegExp(`${N}${H} (?:de vol|total|au total|of flight)`))
-  if (total) out.totalHours = total
-  const pic = num(new RegExp(String.raw`(?:\bpic\b|\bcdb\b|commandant de bord|pilot in command) ?(?:time|hours)? ?:? ?${N}`)) ?? num(new RegExp(`${N}${H} (?:de |en |as |of )?(?:pic|cdb|commandant de bord)`))
-  if (pic) out.picHours = pic
-  const type = /\batpl\b(?! ?\(?(?:a\))? ?(?:theor|frozen|gele))(?<!frozen atpl)/.test(t) && !/\bcpl\b/.test(t) ? 'ATPL' : /\bcpl\b/.test(t) ? 'CPL' : /\bmpl\b/.test(t) ? 'MPL' : null
-  const authority = /\beasa\b/.test(t) ? 'EASA' : /\buk caa\b/.test(t) ? 'UK CAA' : /\bfaa\b/.test(t) ? 'FAA' : /\bcasa\b/.test(t) ? 'CASA' : null
+  Object.assign(out, nameFrom(raw))
+  const faa = /\bfaa\b|airline transport pilot|commercial pilot certificate|airmen|\b(?:first|second|third).class medical|\b[as]{1,2}[em][ls]\b/.test(t)
+  const authority = AUTHORITY.find(([, r]) => new RegExp(`(?:${r})`).test(t))?.[0] ?? (faa ? 'FAA' : null)
+  // « ATPL théorique », « frozen ATPL » et « ATP written » ne sont pas une licence ATPL.
+  const atpl = /\batpl\b(?! ?\(?(?:a\))? ?(?:theor|frozen|gele|subject|exam|credit|knowledge))(?<!(?:frozen|theorie|theory|theorique) atpl)|airline transport pilot(?! (?:written|knowledge|theor))|\batp\b(?= ?(?:certificate|multi|mel|amel|,|\n|-|\/|$))/.test(t)
+  const type = atpl && !/\bcpl\b|commercial pilot/.test(t) ? 'ATPL' : /\bcpl\b|commercial pilot (?:licen[cs]e|certificate)|commercial pilot,|licence de pilote professionnel/.test(t) ? 'CPL' : /\bmpl\b|multi.?crew pilot licen/.test(t) ? 'MPL' : atpl ? 'ATPL' : null
   if (type && authority) out.licences = [{ type, authority }]
-  if (/\b(me ?\/? ?ir|ir ?\/? ?me|ir ?\/? ?mep?)\b|multi.?engine instrument/.test(t)) out.ir = 'me'
+  if (/\b(me ?\/? ?ir|ir ?\/? ?me|ir ?\/? ?mep?|mep ?\/? ?ir|ir ?\(?me\)?)\b|multi.?engine instrument|instrument.{0,12}multi.?engine|\bamel\b[^\n]{0,40}instrument|instrument (?:rating|airplane)[^\n]{0,40}\bamel\b/.test(t)) out.ir = 'me'
   else if (/\b(se ?\/? ?ir|ir ?\/? ?sep?)\b|single.?engine instrument/.test(t)) out.ir = 'se'
-  if (/atpl ?(\(a\) )?(theor|frozen|gele)|frozen atpl|atpl gele/.test(t)) out.atplTheory = true
+  if (/atpl ?(\(a\) )?(theor|frozen|gele|subjects|exams)|frozen atpl|atpl gele|theorie atpl|atp (?:written|knowledge)|atp.?ctp/.test(t)) out.atplTheory = true
   if (/\buprt\b/.test(t)) out.uprt = true
-  if (/\baps\b/.test(t)) out.mcc = 'aps'; else if (/\bmcc\b/.test(t)) out.mcc = 'mcc'
-  if (/(medical|medecin)[^\n]{0,20}class(e)? ?1|class(e)? ?1[^\n]{0,20}medical/.test(t)) out.medical = { cls: '1', expires: '', expiresSingle: '', limits: [] }
-  if (/\b(integrated|integree?)\b/.test(t)) out.training = 'integrated'; else if (/\b(modular|modulaire)\b/.test(t)) out.training = 'modular'
+  if (/\baps\b/.test(t)) out.mcc = 'aps'; else if (/\bmcc\b|multi.?crew co.?operation/.test(t)) out.mcc = 'mcc'
+  const med = t.match(/(?:medical|medecin|medicale?)[^\n]{0,20}class(?:e)? ?([123])|class(?:e)? ?([123])[^\n]{0,20}(?:medical|medicale)/), ord = t.match(/\b(first|second|third|1st|2nd|3rd).class[^\n]{0,6}(?:medical|faa)/)
+  const cls = med?.[1] ?? med?.[2] ?? (ord && { f: '1', '1': '1', s: '2', '2': '2', t: '3', '3': '3' }[ord[1][0]])
+  if (cls) out.medical = { cls: cls as '1', expires: '', expiresSingle: '', limits: [] }
+  if (/\b(integrated|integree?)\b|part 141/.test(t)) out.training = 'integrated'; else if (/\b(modular|modulaire)\b/.test(t)) out.training = 'modular'
+  const ratings = RATING.filter(([, r]) => new RegExp(`(?:${r})`).test(t)).map(([k]) => k); if (ratings.length) out.ratings = ratings
+  const born = t.match(/(?:date of birth|birth ?date|\bd\.?o\.?b\b|nee? le|date de naissance|born(?: on)?)[^\d\n]{0,6}(\d{1,2}[./ -]\d{1,2}[./ -]\d{4}|\d{4}-\d{2}-\d{2})/)?.[1]
+  // 04/07/1999 est le 4 juillet en Europe, le 7 avril aux États-Unis : dans le doute, on laisse vide.
+  if (born) { const [d, m] = born.split(/[./ -]/).map(Number); if (!(authority === 'FAA' && d <= 12 && m <= 12 && d !== m && !/^\d{4}/.test(born))) { const v = authority === 'FAA' && m > 12 && d <= 12 ? iso(born.replace(/^(\d+)([./ -])(\d+)/, '$3$2$1')) : iso(born); if (v) out.birthDate = v } }
+  const nat = t.match(/(?:nationalit(?:y|e)|citizenship|citizen of)[ :]{1,4}([a-z ]{4,30})/)?.[1] ?? (/\bu\.?s\.? citizen\b/.test(t) ? 'american' : ''), who = NATION.find(([, r]) => new RegExp(`^(?:${r})`).test(nat.trim())); if (who) out.nationalities = [who[0]]
   const languages: Record<string, number> = {}
-  for (const [code, names] of [['en', 'anglais|english'], ['fr', 'francais|french'], ['de', 'allemand|german|deutsch'], ['es', 'espagnol|spanish|castellano']]) {
-    const m = t.match(new RegExp(String.raw`(?:${names})[^\d\n]{0,25}(?:niveau|level|icao|oaci|fcl ?055)[^\d\n]{0,12}([4-6])\b`)); if (m) languages[code] = Number(m[1])
+  for (const [code, names] of LANGS) {
+    const m = t.match(new RegExp(String.raw`(?:${names})[^\d\n]{0,25}(?:niveau|level|icao|oaci|elp|fcl ?055)[^\d\n]{0,12}([4-6])\b`)) ?? t.match(new RegExp(String.raw`(?:icao|oaci|elp)[^\d\n]{0,12}(?:level|niveau)? ?([4-6])[^\d\n]{0,6}(?:${names})`)); if (m) languages[code] = Number(m[1])
   }
+  const elp = t.match(/(?:english language proficiency|\belp\b|icao english)[^\d\n]{0,12}([4-6])\b/)?.[1]; if (elp) languages.en ??= Number(elp)
   if (Object.keys(languages).length) out.languages = languages
-  return { ...out, ...readHours(raw) }
+  return { ...out, ...hoursFrom(lines) }
 }
 
-const HOUR_LABELS: [string, string][] = [
-  ['total', 'total(?: flight)? (?:time|hours)|total time of flight|grand total|total general|heures totales|temps total'], ['pic', 'pilot.?in.?command|\\bpic\\b|commandant de bord|\\bcdb\\b'],
-  ['sep', '\\bsep\\b(?: ?\\(?land\\)?)?|single.?engine(?: piston)?|monomoteurs?(?: piston)?'], ['mep', '\\bmep\\b(?: ?\\(?land\\)?)?|multi.?engine(?: piston)?|multimoteurs?(?: piston)?'], ['set', '\\bset\\b|single.?engine turbine'],
-  ['ifr', '\\bifr\\b|instrument(?: time| flight)?|\\bimc\\b'], ['night', 'night|nuit'], ['xc', 'cross.?country|\\bxc\\b|navigation'], ['multiCrew', 'multi.?(?:crew|pilot)|equipage multiple'],
-  ['instructor', 'instructor|instructeur'], ['sim', '\\bfstd\\b|\\bfnpt(?: ?[i1l|]{1,2}\\b)?|\\bffs\\b|simulator|simulateur|synthetic'],
-]
-/** Heures écrites en toutes lettres à côté de leur nom : « MEP : 32:15 », « 45 h IFR ». Le reste est laissé de côté. */
-export function readHours(raw: string): Pick<Partial<Profile>, 'totalHours' | 'picHours' | 'hours' | 'extras'> {
-  const t = plain(raw).replace(/[ \t\u00a0\u202f]+/g, ' ')
-  const N = String.raw`(\d{1,2}[ .,]\d{3}(?!\d)|\d{1,5})(?:[:h](\d{2})\b|[.,](\d{1,2})\b)?`
-  const out: ReturnType<typeof readHours> = {}, hours: Profile['hours'] = {}, extras: Profile['extras'] = {}
-  for (const [key, label] of HOUR_LABELS) {
-    // Le nom puis la valeur, sinon la valeur suivie d'une unité puis le nom.
-    const m = t.match(new RegExp(`(?:${label})(?: (?:time|hours|heures|flight|de vol))* ?(?::|=|-)? ?${N}(?! ?(?:%|/|-\\d|an|year|mois|month))`)) ?? t.match(new RegExp(`\\b${N} ?(?:h|hrs?|heures?|hours?)\\b (?:de |en |of |as |d')?(?:${label})`))
-    if (!m) continue
-    const n = Math.round((Number(m[1].replace(/[ .,]/g, '')) + (m[2] ? Number(m[2]) / 60 : m[3] ? Number(`0.${m[3]}`) : 0)) * 100) / 100
-    // Une année ou un zéro n'est pas une expérience.
-    if (!n || n > 40000 || (!m[2] && !m[3] && n >= 1990 && n <= 2035 && !/\d[ .,]\d{3}/.test(m[1]))) continue
-    if (key === 'total') out.totalHours = n
-    else if (key === 'pic') out.picHours = n
-    else if (key in HOUR_ROWS) hours[key as HourRow] = { other: n }
-    else extras[key as Extra] = n
-  }
-  if (Object.keys(hours).length) out.hours = hours
-  if (Object.keys(extras).length) out.extras = extras
-  return out
-}
+/** Heures d'un texte sans mise en page. Avec un PDF ou une image, passer les lignes et leurs colonnes à hoursFrom. */
+export const readHours = (raw: string) => hoursFrom(textLines(raw))
 
 const empty = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)
 /**
@@ -111,7 +145,18 @@ export function mergeProfile(p: Profile, found: Partial<Profile>, source?: { nam
     if (k === 'hours') {
       // Une ligne déjà détaillée par le candidat n'est pas doublée par un total lu ailleurs.
       for (const [row, cols] of Object.entries(v)) { const own = Object.keys(p.hours[row as HourRow] ?? {}).some(c => !(`hours.${row}.${c}` in p.sources)); const rank = RANK[source?.kind ?? 'cv'] ?? 1; if (own || Object.entries(p.sources).some(([s, f]) => s.startsWith(`hours.${row}.`) && (RANK[f.kind] ?? 1) > rank)) continue; const to: any = {}; const before = filled.length; for (const [c, n] of Object.entries(cols as object)) put(`hours.${row}.${c}`, to, c, n); if (filled.length > before) next.hours[row as HourRow] = to }
-    } else if (k === 'extras' || k === 'languages' || k === 'medical') { for (const [c, n] of Object.entries(v)) put(`${k}.${c}`, next[k], c, n) }
+    } else if (k === 'types') {
+      // Les qualifications s'ajoutent ; une heure manquante se complète, une heure saisie reste.
+      if (p.types && !p.types.length && !('types' in p.sources)) continue
+      const list = structuredClone(p.types ?? []), key = (n: string) => findAircraft(n)?.name ?? n.toUpperCase().replace(/[^A-Z0-9]/g, ''), mine = 'types' in p.sources && (RANK[source?.kind ?? 'cv'] ?? 1) >= (RANK[p.sources.types.kind] ?? 1)
+      let changed = false
+      for (const t of v as TypeRating[]) {
+        const old = list.find(x => key(x.name) === key(t.name))
+        if (!old) { list.push(t); changed = true; continue }
+        for (const f of ['pic', 'sic', 'total'] as const) if (t[f] && t[f] !== old[f] && (!old[f] || mine)) { old[f] = t[f]; changed = true }
+      }
+      if (changed) { next.types = list; filled.push('types'); if (source) next.sources.types = source }
+    } else if (k === 'extras' || k === 'totals' || k === 'languages' || k === 'medical') { for (const [c, n] of Object.entries(v)) put(`${k}.${c}`, next[k], c, n) }
     else put(k, next, k, v)
   }
   return { profile: next, filled }

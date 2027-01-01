@@ -1,4 +1,6 @@
 export type LicenceType = 'PPL' | 'CPL' | 'ATPL' | 'MPL'
+/** Autorités proposées. « DGAC » et « LBA » délivrent des licences EASA. */
+export const AUTHORITIES = ['EASA', 'UK CAA', 'FAA', 'Transports Canada', 'CASA', 'CAA NZ', 'GCAA', 'GACA', 'QCAA', 'SACAA', 'DGCA (Inde)', 'CAAS', 'HKCAD', 'CAAC', 'JCAB', 'KOCA', 'CAAT', 'CAAP', 'CAAM', 'CAAV', 'DGCA (Indonésie)', 'ANAC (Brésil)', 'AFAC', 'KCAA', 'Autre']
 export type Licence = { type: LicenceType; authority: string; number?: string }
 export type Flag = 'atplTheory' | 'uprt'
 
@@ -34,7 +36,7 @@ export const MED_LIMITS: Record<string, string> = {
   OML: 'Avec un copilote qualifié', OCL: 'Copilote uniquement', OSL: 'Avec un pilote de sécurité', OPL: 'Sans passagers', ORL: 'Pilote de sécurité si passagers', OAL: 'Type d’avion précisé', SSL: 'Restriction particulière',
 }
 export type Medical = { cls: '1' | '2' | '3' | 'lapl' | 'none' | null; expires: string; expiresSingle: string; limits: string[] }
-export type TypeRating = { name: string; cs: '23' | '25' | ''; pic: number | null; sic: number | null; last: string; valid: boolean }
+export type TypeRating = { name: string; cs: '23' | '25' | ''; pic: number | null; sic: number | null; /** Total sur type, quand la part de chaque fonction n'est pas connue. */ total?: number | null; last: string; valid: boolean }
 
 export type Profile = {
   firstName: string; lastName: string; email: string; phone: string
@@ -49,6 +51,8 @@ export type Profile = {
   totalHours: number | null; picHours: number | null
   hours: Partial<Record<HourRow, Partial<Record<HourCol, number>>>>
   extras: Partial<Record<Extra, number>>
+  /** Totaux par catégorie donnés tels quels, sans détail par fonction. */
+  totals: Partial<Record<Metric, number>>
   types: TypeRating[] | null
   languages: Record<string, number>; englishExpires: string
   education: 'none' | 'bac' | 'bachelor' | null
@@ -64,7 +68,7 @@ export const emptyProfile: Profile = {
   firstName: '', lastName: '', email: '', phone: '', birthDate: '', city: '', country: '',
   nationalities: [], rightToWork: [], licences: [], ratings: [],
   ir: null, irExpires: '', atplTheory: null, atplAverage: null, uprt: null, mcc: null, medical: { cls: null, expires: '', expiresSingle: '', limits: [] }, training: null,
-  totalHours: null, picHours: null, hours: {}, extras: {}, types: null,
+  totalHours: null, picHours: null, hours: {}, extras: {}, totals: {}, types: null,
   languages: {}, englishExpires: '', education: null, heightCm: null, available: '', relocate: null, declared: {}, sources: {},
 }
 
@@ -77,7 +81,7 @@ export const DOC_KINDS = {
 } as const
 export type DocKind = keyof typeof DOC_KINDS
 
-export type Metric = 'total' | 'pic' | 'se' | 'me' | 'picMe' | 'turbine' | 'picTurbine' | 'jet' | 'cs23' | 'cs25' | Extra
+export type Metric = 'total' | 'pic' | 'se' | 'me' | 'picMe' | 'turbine' | 'picTurbine' | 'jet' | 'cs23' | 'cs25' | 'sic' | 'picus' | 'dual' | Extra
 
 export type Criterion =
   | { t: 'licence'; types: LicenceType[]; authorities?: string[] }
@@ -105,7 +109,7 @@ export type Offer = {
   id: string; code: string; airline: string; title: string; titleEn: string; place: string; country: string
   url: string; checkedAt: string
   status: 'ouverte' | 'a_confirmer' | 'fermee'
-  criteria: Criterion[]; documents: DocKind[]; note?: string
+  criteria: Criterion[]; documents: DocKind[]; note?: string; noteEn?: string
   /** Adresse publiée par l'opérateur pour recevoir les candidatures : tout part alors par e-mail. */
   email?: string
   /** Opérateur ajouté par le candidat lui-même. */
@@ -120,6 +124,10 @@ export type Ask =
   | { type: 'human'; label: string }
   /** Une page attend le candidat en direct : l'agent reprend dès que la vérification est faite. */
   | { type: 'live'; label: string }
+/** Où en est une candidature une fois partie. C'est le candidat qui le sait : il le note ici. */
+export const STAGES = { sent: 'Envoyée', reply: 'Réponse reçue', selection: 'Sélection', interview: 'Entretien', sim: 'Simulateur', offer: 'Offre reçue', rejected: 'Refusée', closed: 'Classée' } as const
+export type Stage = keyof typeof STAGES
+export type Track = { id: string; offerId: string | null; airline: string; code: string; title: string; url: string; stage: Stage; /** Prochain rendez-vous ou date de relance. */ next: string; note: string; sentOn: string; history: { at: string; stage: Stage }[] }
 export type Application = {
   id: string; offerId: string; status: AppStatus; asks: Ask[]; reference: string | null
   /** L'envoi avait commencé quand l'agent s'est arrêté. */

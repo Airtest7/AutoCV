@@ -1,46 +1,43 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { PDFDocument } from 'pdf-lib'
 import { LANG } from './eligibility'
+import { findAircraft } from './aircraft'
 import { usefulPages } from './ocr'
 import { MODEL, TailorError } from './tailor'
-import { EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, type DocKind, type Profile, type Rating } from './types'
-import { readCv, readHours } from './extract'
+import { AUTHORITIES, EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, type DocKind, type Profile, type Rating } from './types'
+import { iso, readCv } from './extract'
+import { hoursFrom, textLines, type Line } from './hours'
 
 /** Pièces dont le contenu remplit le profil. */
 export const READABLE: DocKind[] = ['cv', 'carnet', 'heures', 'licence', 'medical', 'anglais', 'qualification']
 
-const iso = (s: string) => {
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) ?? s.match(/^(\d{1,2})[./ -](\d{1,2})[./ -](\d{4})$/)
-  if (!m) return ''
-  const [y, mo, d] = m[1].length === 4 ? [m[1], m[2], m[3]] : [m[3], m[2], m[1]], t = new Date(Date.UTC(+y, +mo - 1, +d))
-  return t.getUTCMonth() === +mo - 1 && t.getUTCDate() === +d ? `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}` : ''
-}
 export function readMedical(text: string): Partial<Profile> {
-  const cls = text.match(/(?:class|classe) ?([12])\b/i)?.[1] as '1' | '2' | undefined
+  const word = text.match(/\b(first|second|third)[ -]class/i)?.[1].toLowerCase(), cls = (text.match(/(?:class|classe) ?([123])\b/i)?.[1] ?? { first: '1', second: '2', third: '3' }[word ?? '']) as '1' | '2' | '3' | undefined
   if (!cls || !/medical|m[ée]dical/i.test(text)) return {}
   const date = text.match(/(?:expir\w*|valid (?:until|to)|valable jusqu\W?au|date d.expiration)[^\d\n]{0,40}(\d{1,2}[./ -]\d{1,2}[./ -]\d{4})/i)?.[1]
   return { medical: { cls, expires: date ? iso(date) : '', expiresSingle: '', limits: Object.keys(MED_LIMITS).filter(c => new RegExp(`\\b${c}\\b`).test(text)) } }
 }
 /** Lecture sans IA. Chaque pièce ne renseigne que ce qu'elle prouve. */
-export function readLocally(kind: DocKind, text: string): Partial<Profile> {
+export function readLocally(kind: DocKind, text: string, lines: Line[] = textLines(text)): Partial<Profile> {
   const only = (p: Partial<Profile>, ...keys: (keyof Profile)[]) => Object.fromEntries(Object.entries(p).filter(([k]) => keys.includes(k as keyof Profile))) as Partial<Profile>
   switch (kind) {
-    case 'cv': return readCv(text)
-    case 'carnet': case 'heures': return readHours(text)
+    case 'cv': return readCv(text, lines)
+    case 'carnet': case 'heures': return hoursFrom(lines)
+    case 'qualification': return only(hoursFrom(textLines(`Type rating ${text.replace(/\s+/g, ' ')}`)), 'types')
     case 'medical': return readMedical(text)
-    case 'licence': return only(readCv(text), 'licences', 'ir', 'languages')
+    case 'licence': return only(readCv(text, lines), 'licences', 'ir', 'languages', 'ratings', 'types')
     case 'anglais': return only(readCv(text), 'languages')
     default: return {}
   }
 }
 
+const TOTALS = ['se', 'me', 'picMe', 'turbine', 'picTurbine', 'jet', 'cs23', 'cs25', 'sic', 'picus', 'dual'] as const
 const KEYS = [
   'totalHours', 'picHours', ...Object.keys(HOUR_ROWS).flatMap(r => Object.keys(HOUR_COLS).map(c => `hours.${r}.${c}`)), ...Object.keys(EXTRAS).map(e => `extras.${e}`),
-  'licence.type', 'licence.authority', 'licence.number', 'ir', 'irExpires', 'atplTheory', 'mcc', 'uprt', 'rating', 'type',
+  'licence.type', 'licence.authority', 'licence.number', 'ir', 'irExpires', 'atplTheory', 'mcc', 'uprt', 'rating', 'type', ...TOTALS.map(m => `totals.${m}`),
   'medical.cls', 'medical.expires', 'medical.expiresSingle', 'medical.limit', ...Object.keys(LANG).map(l => `language.${l}`), 'englishExpires', 'phone', 'city', 'birthDate',
 ]
 export type Fact = { key: string; value: string }
-const AUTH = ['EASA', 'UK CAA', 'FAA', 'CASA', 'Transports Canada', 'GCAA', 'SACAA', 'DGCA', 'ANAC']
 
 /** Ne garde que les valeurs bien formées ; tout le reste est ignoré. */
 export function factsToProfile(facts: Fact[]): Partial<Profile> {
@@ -52,6 +49,7 @@ export function factsToProfile(facts: Fact[]): Partial<Profile> {
     if (!KEYS.includes(key) || !v) continue
     if (key === 'totalHours' || key === 'picHours') { if (n) out[key] = n }
     else if (a === 'hours') { if (n) (hours[b] ??= {})[c] = n }
+    else if (a === 'totals') { if (n) (out.totals ??= {})[b as 'me'] = n }
     else if (a === 'extras') { if (n) extras[b] = n }
     else if (a === 'licence') licence[b] = v.slice(0, 40)
     else if (key === 'ir') { if (['none', 'se', 'me'].includes(v)) out.ir = v as Profile['ir'] }
@@ -64,9 +62,9 @@ export function factsToProfile(facts: Fact[]): Partial<Profile> {
     else if (key === 'medical.limit') { if (v in MED_LIMITS && !medical.limits.includes(v)) medical.limits.push(v) }
     else if (a === 'language') { if (/^[1-6]$/.test(v)) languages[b] = Number(v) }
     else if (key === 'rating') { if (v in RATINGS && !ratings.includes(v as Rating)) ratings.push(v as Rating) }
-    else if (key === 'type') types.push({ name: v.slice(0, 30), cs: '', pic: null, sic: null, last: '', valid: true })
+    else if (key === 'type') { const a = findAircraft(v); types.push({ name: a?.name ?? v.slice(0, 30), cs: a?.cs ?? '', pic: null, sic: null, last: '', valid: true }) }
   }
-  if (['CPL', 'ATPL', 'MPL', 'PPL'].includes(licence.type) && AUTH.includes(licence.authority)) out.licences = [{ type: licence.type as 'CPL', authority: licence.authority, ...(licence.number ? { number: licence.number } : {}) }]
+  if (['CPL', 'ATPL', 'MPL', 'PPL'].includes(licence.type) && AUTHORITIES.includes(licence.authority)) out.licences = [{ type: licence.type as 'CPL', authority: licence.authority, ...(licence.number ? { number: licence.number } : {}) }]
   if (Object.keys(hours).length) out.hours = hours
   if (Object.keys(extras).length) out.extras = extras
   if (Object.keys(languages).length) out.languages = languages
@@ -82,9 +80,10 @@ Ces valeurs vont remplir un dossier que des compagnies vérifient. Relève seule
 
 Carnet de vol : utilise les totaux cumulés les plus récents (ligne « total time » ou « total à reporter » de la dernière page), jamais le total d'une seule page. Recopie les durées telles quelles, par exemple 205:30.
 Les clés hours.<classe>.<fonction> servent uniquement si la pièce donne ce croisement exact. Classes : ${Object.entries(HOUR_ROWS).map(([k, r]) => `${k} = ${r.label} ${r.short}`).join(', ')}. Fonctions : pic, picus, sic (copilote), dual (double commande), other (total de la classe sans la fonction). Ne compte pas deux fois les mêmes heures.
+Les clés totals.<catégorie> servent quand la pièce donne un total sans détail : se, me, picMe (CDB en multimoteur), turbine, picTurbine, jet, cs23, cs25, sic (copilote), picus, dual (double commande reçue).
 extras : ${Object.entries(EXTRAS).map(([k, l]) => `${k} = ${l}`).join(', ')}.
 
-Formats : dates AAAA-MM-JJ ; ir = none, se ou me ; mcc = mcc ou aps ; atplTheory et uprt = yes si la pièce l'atteste ; medical.cls = 1, 2, 3 ou lapl ; medical.expires = fin de validité de la classe la plus haute, medical.expiresSingle = fin de validité pour le transport commercial monopilote avec passagers ; medical.limit = un code par entrée parmi ${Object.keys(MED_LIMITS).join(', ')} ; language.<code> = niveau OACI ; licence.authority parmi ${AUTH.join(', ')} ; rating parmi ${Object.entries(RATINGS).map(([k, l]) => `${k} (${l})`).join(', ')} ; type = désignation du type d'avion, une entrée par qualification.`
+Formats : dates AAAA-MM-JJ ; ir = none, se ou me ; mcc = mcc ou aps ; atplTheory et uprt = yes si la pièce l'atteste ; medical.cls = 1, 2, 3 ou lapl ; medical.expires = fin de validité de la classe la plus haute, medical.expiresSingle = fin de validité pour le transport commercial monopilote avec passagers ; medical.limit = un code par entrée parmi ${Object.keys(MED_LIMITS).join(', ')} ; language.<code> = niveau OACI ; licence.authority parmi ${AUTHORITIES.join(', ')} ; rating parmi ${Object.entries(RATINGS).map(([k, l]) => `${k} (${l})`).join(', ')} ; type = désignation du type d'avion, une entrée par qualification. Termes américains : ASEL = sepLand, AMEL = mepLand, First Class = 1, ATP = ATPL, Commercial = CPL, instrument réel et simulé s'additionnent dans extras.ifr.`
 
 const SCHEMA = { type: 'object', additionalProperties: false, required: ['facts'], properties: { facts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['key', 'value'], properties: { key: { type: 'string', enum: KEYS }, value: { type: 'string' } } } } } }
 

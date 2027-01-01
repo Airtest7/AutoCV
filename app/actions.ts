@@ -1,20 +1,25 @@
 'use server'
+import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
+import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { cleanCv, parseCv, type Cv } from '../lib/cv'
-import { dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferCvFile, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
+import { dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
 import { cleanMail, isEmail, type Mail } from '../lib/mail'
 import { providerOf, SERVERS } from '../lib/providers'
 import { sendVia, serverProblem, smtpProblem } from '../lib/smtp'
 import { canApply } from '../lib/ready'
 import { READABLE } from '../lib/read'
-import { classify, mergeProfile, pdfText, readCv, sniff } from '../lib/extract'
+import { classify, iso, mergeProfile, pdfRead, readCv, sniff } from '../lib/extract'
 import { aiReady } from '../lib/tailor'
-import { DOC_KINDS, emptyProfile, type DocKind, type Profile } from '../lib/types'
+import { DOC_KINDS, emptyProfile, STAGES, type DocKind, type Profile, type Stage, type Track } from '../lib/types'
 
 const MAX = 10 * 1024 * 1024
+const isLang = (l: unknown): l is 'fr' | 'en' => l === 'fr' || l === 'en', isDay = (d: unknown): d is string => typeof d === 'string' && (d === '' || !!iso(d))
+/** Langue d'une lettre, quand son texte le dit clairement. */
+const letterLanguage = (text: string) => { const f = /madame|monsieur|motivation|cordialement|salutations/i.test(text), e = /dear |sincerely|regards|application|yours/i.test(text); return f === e ? null : f ? 'fr' : 'en' }
 const isKind = (k: unknown): k is DocKind => typeof k === 'string' && k in DOC_KINDS
 
 export async function authenticate(_: string | null, form: FormData): Promise<string | null> {
@@ -37,19 +42,23 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
     if (file.size > MAX) { res.refused.push({ name, why: 'plus de 10 Mo' }); continue }
     const data = Buffer.from(await file.arrayBuffer()), mime = sniff(data)
     if (!mime) { res.refused.push({ name, why: 'format non pris en charge (PDF, JPG ou PNG)' }); continue }
-    const text = mime === 'application/pdf' ? await pdfText(data) : ''
+    const { text, lines } = mime === 'application/pdf' ? await pdfRead(data) : { text: '', lines: [] }
     const forced = form.get('kind')
     const kind = isKind(forced) ? forced : classify(name, text)
     // Un nouveau fichier pour cette offre remplace la version précédente.
-    if (kind === 'cv' && offerId) { dropOfferCvFile(user.id, offerId); saveCv(user.id, offerId, null) }
-    const id = addDoc(user.id, { kind, filename: name, mime, offerId }, data)
+    if (kind === 'cv' && offerId) { dropOfferFile(user.id, offerId, 'cv'); saveCv(user.id, offerId, null) }
+    if (kind === 'lettre' && offerId) dropOfferFile(user.id, offerId, 'lettre')
+    const said = form.get('lang'), lang = kind !== 'lettre' ? null : isLang(said) ? said : letterLanguage(text)
+    // Une seule lettre générale par langue : la nouvelle remplace l'ancienne.
+    if (kind === 'lettre' && !offerId && isLang(said)) for (const d of listDocs(user.id)) if (d.kind === 'lettre' && !d.offerId && d.lang === said) removeDoc(user.id, d.id)
+    const id = addDoc(user.id, { kind, filename: name, mime, offerId, lang }, data)
     res.added.push({ name, kind })
     if (kind === 'cv' && !offerId) saveCv(user.id, '', null)
     if (kind === 'cv' && !offerId && text) {
-      const profile = editProfile(user.id, p => { const m = mergeProfile(p, readCv(text), { name, kind }); res.filled.push(...m.filled); return m.profile })
+      const profile = editProfile(user.id, p => { const m = mergeProfile(p, readCv(text, lines), { name, kind }); res.filled.push(...m.filled); return m.profile })
       saveCv(user.id, '', parseCv(text, profile))
     } else if (!offerId && (READABLE.includes(kind) || (kind === 'autre' && !text))) { requestRead(user.id, id, 'local'); res.reading++ }
-    if (kind === 'lettre' && !offerId && text.trim().length > 200 && !getLetters(user.id)['']) saveLetter(user.id, '', text.trim())
+    if (kind === 'lettre' && !offerId && lang && text.trim().length > 200 && !getLetters(user.id)[lang === 'fr' ? '' : 'en']) saveLetter(user.id, lang === 'fr' ? '' : 'en', text.trim())
   }
   revalidatePath('/', 'layout')
   return res
@@ -130,6 +139,8 @@ export async function declare(key: string, value: boolean) {
 export async function updateLetter(offerId: string, body: string | null) {
   const u = await requireUser()
   if (offerId && offerId !== 'en' && !offerFor(u.id, offerId)) throw new Error('Offre inconnue')
+  // Écrire une lettre pour cette offre remplace le fichier déposé pour elle.
+  if (offerId && offerId !== 'en') dropOfferFile(u.id, offerId, 'lettre')
   saveLetter(u.id, offerId, body?.slice(0, 20000) ?? null)
   revalidatePath('/', 'layout')
 }
@@ -137,7 +148,7 @@ export async function updateLetter(offerId: string, body: string | null) {
 export async function updateCv(offerId: string, cv: Cv | null) {
   const u = await requireUser()
   if (offerId && !offerFor(u.id, offerId)) throw new Error('Offre inconnue')
-  if (offerId) dropOfferCvFile(u.id, offerId)
+  if (offerId) dropOfferFile(u.id, offerId, 'cv')
   saveCv(u.id, offerId, cv && cleanCv(cv))
   revalidatePath('/', 'layout')
 }
@@ -153,7 +164,7 @@ export async function askTailoring(offerIds: string[]) {
 export async function acceptProposal(offerId: string, cv: Cv, letter: string) {
   const u = await requireUser()
   if (getProposals(u.id)[offerId]?.status !== 'ready') return
-  dropOfferCvFile(u.id, offerId)
+  dropOfferFile(u.id, offerId, 'cv'); dropOfferFile(u.id, offerId, 'lettre')
   saveCv(u.id, offerId, cleanCv(cv)); saveLetter(u.id, offerId, letter.slice(0, 20000)); dropProposal(u.id, offerId)
   revalidatePath('/', 'layout')
 }
@@ -203,3 +214,20 @@ export async function settle(applicationId: string, arrived: boolean) {
   settleSubmission(u.id, applicationId, arrived)
   revalidatePath('/', 'layout')
 }
+
+/** Suivi d'une candidature : étape, prochain rendez-vous, notes. Sans identifiant, c'est une candidature faite ailleurs. */
+export async function track(t: { id?: string; offerId?: string | null; airline: string; code?: string; title: string; url: string; stage: Stage; next: string; note: string; sentOn: string }) {
+  const u = await requireUser(), one = (s: unknown, n: number) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, n)
+  if (!Object.hasOwn(STAGES, t.stage) || !isDay(t.next) || !isDay(t.sentOn) || !one(t.airline, 100)) return
+  const app = t.id ? listApplications(u.id).find(a => a.id === t.id) : undefined, old = t.id ? listTracks(u.id).find(x => x.id === t.id) : undefined
+  if (t.id && !app && !old) return
+  const wanted = app?.offerId ?? old?.offerId ?? t.offerId, offer = wanted ? offerFor(u.id, String(wanted)) : undefined, url = one(t.url, 500)
+  saveTrack(u.id, {
+    id: t.id ?? randomUUID(), offerId: offer?.id ?? old?.offerId ?? null, airline: offer?.airline ?? one(t.airline, 100), code: offer?.code ?? old?.code ?? (/^[A-Z0-9]{2,4}$/.test(t.code ?? '') ? t.code! : one(t.airline, 100).replace(/[^\p{L}]/gu, '').slice(0, 3).toUpperCase()),
+    title: offer?.title ?? one(t.title, 150), url: offer?.url ?? (/^https?:\/\//.test(url) ? url : ''), stage: t.stage, next: t.next, note: String(t.note ?? '').slice(0, 5000), sentOn: t.sentOn || new Date().toISOString().slice(0, 10),
+  } satisfies Omit<Track, 'history'>)
+  revalidatePath('/', 'layout')
+}
+export async function untrack(id: string) { const u = await requireUser(); removeTrack(u.id, id); revalidatePath('/', 'layout') }
+
+export async function setLanguage(lang: 'fr' | 'en') { if (isLang(lang)) (await cookies()).set('lang', lang, { path: '/', maxAge: 31536000, sameSite: 'lax' }); revalidatePath('/', 'layout') }

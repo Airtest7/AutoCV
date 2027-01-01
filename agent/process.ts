@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
-import { getAnswers, getCvs, getMailbox, getMails, keepSent, offerFor, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, readDoc, requeue, setMailboxLive, setStatus, siteAccount, type Job } from '../lib/db'
-import { letterFor } from '../lib/letter'
+import { getAnswers, getCvs, getMailbox, getMails, keepSent, offerFor, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, pickLetter, readDoc, requeue, setMailboxLive, setStatus, siteAccount, type Job } from '../lib/db'
+import { letterFor, letterLang } from '../lib/letter'
 import { MAIL_BYTES, mailFor } from '../lib/mail'
 import { cvPdf, letterPdf } from '../lib/pdf'
 import { handOver } from './live'
@@ -14,10 +14,13 @@ const target = (offerId: string) => `${process.env.TESTSITE_URL || 'http://local
 
 /** Pièces d'une candidature. Pour une offre : fichier déposé exprès, sinon version adaptée, sinon dossier général. */
 async function pieces(userId: string, offer: Offer) {
-  const profile = getProfile(userId), docs = listDocs(userId), letter = letterFor(getLetters(userId), offer, profile), pdf = await letterPdf(letter)
+  const profile = getProfile(userId), docs = listDocs(userId), letters = getLetters(userId), letter = letterFor(letters, offer, profile), pdf = await letterPdf(letter)
   const version = getCvs(userId)[offer.id], ownCv = version && await cvPdf(version, profile)
   const file = (kind: DocKind) => {
-    if (kind === 'lettre') return { name: 'lettre-de-motivation.pdf', mimeType: 'application/pdf', buffer: pdf }
+    if (kind === 'lettre') {
+      const own = pickLetter(docs, letters, offer.id, letterLang(offer)), found = own && readDoc(userId, own.id)
+      return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: found.data } : { name: 'lettre-de-motivation.pdf', mimeType: 'application/pdf', buffer: pdf }
+    }
     if (kind === 'cv' && ownCv) return { name: 'cv.pdf', mimeType: 'application/pdf', buffer: ownCv }
     const doc = pickDoc(docs, kind, offer.id), found = doc && readDoc(userId, doc.id)
     return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: found.data } : null

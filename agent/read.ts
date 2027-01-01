@@ -14,10 +14,10 @@ export async function readPiece({ docId, userId, mode }: ReadJob) {
     let kind = doc.kind, facts
     if (mode === 'ai') facts = await readWithAi(data, doc.mime)
     else {
-      const text = await readText(data, doc.mime)
+      const { text, lines } = await readText(data, doc.mime)
       if (kind === 'autre') { kind = classify(doc.filename, text); if (kind !== 'autre') setDocKind(userId, docId, kind) }
-      facts = readLocally(kind, text)
-      if (!doc.offerId && kind === 'lettre' && text.trim().length > 200 && !getLetters(userId)['']) saveLetter(userId, '', text.trim())
+      facts = readLocally(kind, text, lines)
+      if (!doc.offerId && kind === 'lettre' && doc.lang !== 'en' && text.trim().length > 200 && !getLetters(userId)['']) saveLetter(userId, '', text.trim())
       // Un CV scanné devient modifiable, comme les autres.
       if (!doc.offerId && kind === 'cv' && text.trim().length > 200 && !getCvs(userId)['']) saveCv(userId, '', parseCv(text, { firstName: '', lastName: '' }))
     }

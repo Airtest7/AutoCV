@@ -34,7 +34,7 @@ const RULES: [RegExp, (c: Context) => string | number | boolean | null | undefin
   [/^(full )?name$|nom complet|nom et prenom/, c => `${c.profile.firstName} ${c.profile.lastName}`.trim()],
   [/e-?mail|courriel/, c => c.login], [/phone|mobile|telephone|telefon/, c => c.profile.phone],
   [/birth|naissance|geburt|nacimiento/, c => c.profile.birthDate],
-  [/nationalit|citizenship|nacionalidad/, c => c.profile.nationalities.map(countryName).join(', ')],
+  [/nationalit|citizenship|nacionalidad/, c => c.profile.nationalities.map(c => countryName(c)).join(', ')],
   [/\bcity\b|ville|stadt|ciudad/, c => c.profile.city], [/^country|country of residence|^pays|^land$|^pais$/, c => c.profile.country && countryName(c.profile.country)],
   [/(medical|medecin).*(expir|valid until|validity|validite)/, c => c.profile.medical.expires],
   [/(medical|medecin).*(restriction|limitation)/, c => (c.profile.medical.cls === null ? null : c.profile.medical.limits.join(', ') || 'None')],

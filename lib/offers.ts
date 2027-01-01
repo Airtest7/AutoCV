@@ -1,9 +1,16 @@
 import { EEA } from './geo'
-import type { Offer } from './types'
+import type { Criterion, Offer } from './types'
 
 // Critères relevés sur les pages carrière officielles (champ url) à la date checkedAt.
 // Une page qui ne précise pas un point ne donne pas de critère : voir note.
 const checkedAt = '2026-12-31'
+const US_WORK = { t: 'rightToWork', any: ['US'], label: 'Droit de travailler aux États-Unis' } satisfies Criterion
+const CA_WORK = { t: 'rightToWork', any: ['CA'], label: 'Droit de travailler au Canada' } satisfies Criterion
+/** ATP américain, ou les heures pour le passer. Le R-ATP abaisse le total pour les militaires et certains diplômes. */
+const FAA_ATP: Criterion = { t: 'anyOf', label: 'ATP FAA, ou les heures pour le passer (1 500 h, ou R-ATP)', options: [
+  [{ t: 'licence', types: ['ATPL'], authorities: ['FAA'] }],
+  [{ t: 'licence', types: ['CPL'], authorities: ['FAA'] }, { t: 'ir', me: true }, { t: 'hours', min: 1500 }],
+  [{ t: 'licence', types: ['CPL'], authorities: ['FAA'] }, { t: 'ir', me: true }, { t: 'hours', min: 750 }, { t: 'declared', key: 'ratp', question: 'Remplis-tu les conditions du R-ATP (militaire, ou diplôme aéronautique agréé) ?', expect: true }]] }
 const EN4 = { t: 'language', code: 'en', level: 4 } as const
 
 export const OFFERS: Offer[] = [
@@ -246,6 +253,104 @@ export const OFFERS: Offer[] = [
     url: 'https://www.transmaldivian.com/jobs-pilot-first-officer/', email: 'pilotcareers@transmaldivian.com',
     criteria: [{ t: 'licence', types: ['CPL', 'ATPL'] }, { t: 'rating', any: ['mepLand', 'mepSea'] }, { t: 'ir', me: false }, { t: 'flag', field: 'atplTheory' }, { t: 'medical' }, { t: 'hours', of: 'pic', min: 70 }, { t: 'hours', of: 'night', min: 5 }, { t: 'age', max: 65 }, EN4],
     documents: ['cv'],
+  },
+  {
+    id: 'skywest-fo', code: 'SKW', airline: 'SkyWest Airlines', title: 'Copilote', titleEn: 'First Officer', place: 'États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.skywest.com/skywest-airline-jobs/career-guides/pilot-jobs',
+    criteria: [FAA_ATP, { t: 'hours', of: 'xc', min: 500 }, { t: 'hours', of: 'night', min: 100 }, { t: 'hours', of: 'ifr', min: 75 }, { t: 'hours', of: 'me', min: 25 }, { t: 'medical' }, { t: 'age', min: 21 }, US_WORK],
+    documents: ['cv'], note: 'Seuils de l’ATP complet. Le R-ATP en demande moins en navigation selon le parcours.', noteEn: 'Full ATP minimums. R-ATP cross-country minimums can be lower.',
+  },
+  {
+    id: 'piedmont-fo', code: 'PDT', airline: 'Piedmont Airlines', title: 'Copilote', titleEn: 'First Officer', place: 'États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://piedmont-airlines.com/first-officer/',
+    criteria: [FAA_ATP, { t: 'hours', of: 'me', min: 50 }, { t: 'hours', of: 'pic', min: 250 }, { t: 'medical' }, { t: 'education', min: 'bac' }, US_WORK],
+    documents: ['cv'], note: 'Passeport et permis radio FCC exigés.', noteEn: 'Passport and FCC radio permit required.',
+  },
+  {
+    id: 'commuteair-fo', code: 'UCA', airline: 'CommuteAir', title: 'Copilote ERJ 145', titleEn: 'First Officer, ERJ 145', place: 'États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.commuteair.com/careers/pilots/', criteria: [FAA_ATP, { t: 'medical' }, US_WORK], documents: ['cv'],
+  },
+  {
+    id: 'psa-fo', code: 'JIA', airline: 'PSA Airlines', title: 'Copilote CRJ', titleEn: 'First Officer, CRJ', place: 'États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://psaairlines.com/first-officers/', criteria: [FAA_ATP, { t: 'medical' }], documents: ['cv'], note: 'La page ne précise pas le droit de travailler aux États-Unis.',
+  },
+  {
+    id: 'southwest-fo', code: 'SWA', airline: 'Southwest Airlines', title: 'Copilote B737', titleEn: 'First Officer, B737', place: 'États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://careers.southwestair.com/us/en/pilots/', criteria: [{ t: 'licence', types: ['ATPL'], authorities: ['FAA'] }, { t: 'rating', any: ['mepLand'] }, { t: 'medical' }],
+    documents: ['cv'], note: '500 h sur turbine préférées, sans être exigées.', noteEn: '500 turbine hours preferred, not required.',
+  },
+  {
+    id: 'csa-air-sic', code: 'IRO', airline: 'CSA Air', title: 'Copilote cargo, Caravan et ATR', titleEn: 'Second in Command, cargo', place: 'Michigan, États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://csaair.com/pilot-careers/', criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['FAA'] }, { t: 'medical' }, { t: 'hours', min: 800 }, { t: 'hours', of: 'pic', min: 500 }, US_WORK], documents: ['cv'],
+  },
+  {
+    id: 'airnet-sic', code: 'USC', airline: 'AirNet', title: 'Copilote cargo', titleEn: 'Second in Command, cargo', place: 'Columbus, États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://airnet.com/careers/qualifications/', email: 'pilotjobs@AirNet.com',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['FAA'] }, { t: 'ir', me: true }, { t: 'medical' }, { t: 'hours', min: 1000 }, US_WORK], documents: ['cv'], note: 'AirNet accepte les CV par e-mail. Pour un poste de commandant : 2 500 h, dont 1 000 h ME et 500 h CDB.', noteEn: 'AirNet accepts resumes by e-mail. Captains need 2,500 hours, 1,000 ME and 500 PIC.',
+  },
+  {
+    id: 'ameriflight-fo', code: 'AMF', airline: 'Ameriflight', title: 'Copilote cargo', titleEn: 'First Officer, cargo', place: 'États-Unis', country: 'US', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://w3.ameriflight.com/pilots/',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['FAA'] }, { t: 'ir', me: true }, { t: 'medical', cls: '2' }, { t: 'hours', min: 500 }, { t: 'hours', of: 'pic', min: 350 }, { t: 'hours', of: 'ifr', min: 75 }, US_WORK], documents: ['cv'],
+  },
+  {
+    id: 'porter-fo', code: 'POE', airline: 'Porter Airlines', title: 'Copilote', titleEn: 'First Officer', place: 'Canada', country: 'CA', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.flyporter.com/en-ca/about-porter/careers/pilots', criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['Transports Canada'] }, { t: 'hours', min: 1000 }, CA_WORK],
+    documents: ['cv'], note: 'Entre 200 et 1 000 h, Porter propose un programme de début de carrière. Licence et droit de travailler déduits du pays, à vérifier sur la page.', noteEn: 'Between 200 and 1,000 hours, Porter has an early connection program. Licence and work authorization are assumed from the country: check the page.',
+  },
+  {
+    id: 'pacific-coastal-fo', code: 'PCO', airline: 'Pacific Coastal Airlines', title: 'Copilote', titleEn: 'First Officer', place: 'Vancouver, Canada', country: 'CA', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.pacificcoastal.com/pilot-careers/', criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['Transports Canada'] }, { t: 'hours', min: 500 }, CA_WORK], documents: ['cv'],
+  },
+  {
+    id: 'canadian-north-atr', code: 'AKT', airline: 'Canadian North', title: 'Copilote ATR', titleEn: 'First Officer, ATR', place: 'Canada', country: 'CA', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://canadiannorth.com/pilot-jobs/',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['Transports Canada'] }, { t: 'ir', me: true }, { t: 'medical' }, { t: 'declared', key: 'iatra', question: "As-tu réussi l'IATRA il y a moins de 24 mois, ou l'écrit de l'ATPL canadien ?", expect: true },
+      { t: 'anyOf', label: '750 h de vol, ou 250 h avec un diplôme de pilote', options: [[{ t: 'hours', min: 750 }], [{ t: 'hours', min: 250 }, { t: 'declared', key: 'diplomePiloteCA', question: 'As-tu un diplôme universitaire ou collégial de pilote ?', expect: true }]] }], documents: ['cv'],
+  },
+  {
+    id: 'hk-airlines-fo', code: 'CRK', airline: 'Hong Kong Airlines', title: 'Copilote A320 ou A330, qualifié', titleEn: 'First Officer A320/A330, type-rated', place: 'Hong Kong', country: 'HK', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://careers.hongkongairlines.com/en/job/494002/a320a330-first-officer-type-rated',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'] }, { t: 'flag', field: 'atplTheory' }, { t: 'ir', me: true }, { t: 'medical' }, EN4, { t: 'type', names: ['A320', 'A330'] }, { t: 'hours', of: 'cs25', min: 1000 }], documents: ['cv'],
+    note: 'La compagnie demande 1 000 h sur avion de plus de 10 tonnes, dont 200 h sur type en A320. Date de l’annonce inconnue.', noteEn: 'Requires 1,000 hours on aircraft above 10 tonnes, including 200 on type for the A320. Posting date unknown.',
+  },
+  {
+    id: 'emirates-fo', code: 'UAE', airline: 'Emirates', title: 'Copilote', titleEn: 'First Officer', place: 'Dubaï', country: 'AE', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.emiratesgroupcareers.com/pilots/',
+    criteria: [{ t: 'licence', types: ['ATPL'] }, { t: 'medical' }, EN4, { t: 'hours', min: 2000 }, { t: 'cs25' }, { t: 'declared', key: 'h150type12m', question: 'As-tu volé au moins 150 h sur ton Airbus ou Boeing ces 12 derniers mois ?', expect: true }], documents: ['cv'],
+  },
+  {
+    id: 'airlink-fo', code: 'LNK', airline: 'Airlink', title: 'Copilote', titleEn: 'First Officer', place: 'Johannesburg', country: 'ZA', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.flyairlink.com/pilot-careers',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['SACAA'] }, { t: 'flag', field: 'atplTheory' }, { t: 'ir', me: true }, { t: 'hours', min: 1000 }, { t: 'hours', of: 'me', min: 200 }, { t: 'hours', of: 'turbine', min: 200 }], documents: ['cv'],
+  },
+  {
+    id: 'airnorth-e120', code: 'ANO', airline: 'Airnorth', title: 'Copilote EMB-120', titleEn: 'First Officer, EMB-120', place: 'Darwin, Australie', country: 'AU', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.airnorth.com.au/about/careers/pilot-recruitment/',
+    criteria: [{ t: 'flag', field: 'atplTheory' }, { t: 'hours', min: 1000 }, { t: 'hours', of: 'picMe', min: 250 }, { t: 'nationality', any: ['AU', 'NZ'], label: 'Passeport australien ou néo-zélandais' }], documents: ['cv'],
+  },
+  {
+    id: 'swiftair-atr-fo', code: 'SWT', airline: 'Swiftair', title: 'Copilote ATR 42/72', titleEn: 'First Officer, ATR 42/72', place: 'Espagne', country: 'ES', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://www.swiftair.com/work-offers/', email: 'cbobadilla@swiftair.com',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['EASA'] }, { t: 'ir', me: true }, { t: 'medical' }, EN4, { t: 'hours', min: 350 }, { t: 'rightToWork', any: ['EU'], label: "Droit de travailler dans l'UE" }], documents: ['cv'],
+    note: 'Ouvert sans qualification de type. La page annonce une sélection ouverte, mais aussi qu’aucune offre n’est disponible en ce moment.', noteEn: 'Open to non type-rated pilots. The page mentions an open selection, but also says no offer is currently available.',
+  },
+  {
+    id: 'aeroitalia-atr-fo', code: 'AEZ', airline: 'Aeroitalia', title: 'Copilote ATR 72-600, qualifié', titleEn: 'First Officer ATR 72-600, type-rated', place: 'Italie', country: 'IT', checkedAt: '2027-01-01', status: 'ouverte',
+    url: 'https://www.aeroitalia.com/en/company/work-with-us', email: 'selezioni@aeroitalia.com',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['EASA'] }, { t: 'type', names: ['ATR'] }, { t: 'medical' }, { t: 'hours', min: 1000 }, { t: 'declared', key: 'tp500', question: 'As-tu plus de 500 h sur ATR 72 ou turbopropulseur comparable ?', expect: true }],
+    documents: ['cv', 'incident'], note: 'Joins aussi la fiche de renseignements à télécharger sur la page de la compagnie. Lettres de référence appréciées.', noteEn: 'Also attach the candidate information sheet available on the airline’s page. Reference letters are a plus.',
+  },
+  {
+    id: 'aeroitalia-737-fo', code: 'AEZ', airline: 'Aeroitalia', title: 'Copilote B737, qualifié', titleEn: 'First Officer B737, type-rated', place: 'Italie', country: 'IT', checkedAt: '2027-01-01', status: 'ouverte',
+    url: 'https://www.aeroitalia.com/en/company/work-with-us', email: 'selezioni@aeroitalia.com',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'], authorities: ['EASA'] }, { t: 'flag', field: 'atplTheory' }, { t: 'type', names: ['B737'] }, { t: 'medical' }, { t: 'hours', min: 1500 }, { t: 'declared', key: 'h500b737', question: 'As-tu plus de 500 h sur B737 ?', expect: true }],
+    documents: ['cv', 'incident'], note: 'Joins aussi la fiche de renseignements à télécharger sur la page de la compagnie. Lettres de référence appréciées.', noteEn: 'Also attach the candidate information sheet available on the airline’s page. Reference letters are a plus.',
+  },
+  {
+    id: 'dragonfly-be200-fo', code: 'DRG', airline: 'Dragonfly Aviation', title: 'Copilote King Air 200', titleEn: 'First Officer, King Air 200', place: 'Cardiff', country: 'GB', checkedAt: '2027-01-01', status: 'a_confirmer',
+    url: 'https://dragonflyac.com/wp-content/uploads/Job-Ad-King-Air-200-FO.pdf', email: 'recruitment@dragonflyac.com',
+    criteria: [{ t: 'licence', types: ['CPL', 'ATPL'] }, { t: 'hours', min: 230 }], documents: ['cv'], note: 'Annonce sans date. Le type de licence accepté n’est pas relevé ici : vérifie-le dans l’annonce.', noteEn: 'Undated ad. Check in the ad which licences are accepted.',
   },
 ]
 export const offerById = (id: string) => OFFERS.find(o => o.id === id)

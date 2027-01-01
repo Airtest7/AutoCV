@@ -17,7 +17,9 @@ Ouvre http://localhost:3000. La commande lance trois programmes : le site, l'age
 
 **Boîte du candidat.** Gmail, iCloud et Yahoo demandent un mot de passe d'application. Les autres fournisseurs se règlent à la main (serveur SMTP, port 465 ou 587). Outlook, Hotmail et Live ne sont pas pris en charge : Microsoft exige OAuth.
 
-**Lecture automatique.** Un CV, un carnet ou un certificat médical lisible remplit le profil. La lecture (texte du PDF, sinon OCR) se fait sur la machine. Une valeur saisie par le candidat n'est jamais remplacée. Un carnet manuscrit ou en tableau demande l'IA, donc une clé.
+**Lecture automatique.** Un CV, un carnet ou un certificat médical lisible remplit le profil. La lecture (texte du PDF, sinon OCR) se fait sur la machine. Une valeur saisie par le candidat n'est jamais remplacée. Le lecteur comprend les tableaux et les libellés français, EASA et FAA. Les heures sur une qualification de type remplissent seules CS-25, jet, turbine et équipage. Un carnet manuscrit demande l'IA, donc une clé.
+
+**Langues.** L'interface existe en français et en anglais. Chaque texte s'écrit `t('français', 'English')` ; les libellés partagés sont traduits dans `lib/en.ts`, et un test vérifie qu'il n'en manque pas.
 
 **Adaptation par l'IA.** Mets une clé de l'API Claude dans `.env.local` (`ANTHROPIC_API_KEY=...`), à créer sur https://platform.claude.com/settings/keys. Sans clé, tout le reste fonctionne. Le modèle est choisi dans `lib/tailor.ts` ; il impose une conservation des données de 30 jours chez Anthropic, à mentionner dans la politique de confidentialité.
 
@@ -29,10 +31,13 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | --- | --- |
 | `app`, `components` | Pages et interface |
 | `lib/offers.ts` | Offres et critères, avec la page officielle et la date de relevé |
-| `lib/operators.json` | Annuaire de 813 opérateurs, établi à partir d'OpenTravelData (CC BY 4.0) et de recherches. Il dit qui existe, pas qui recrute |
+| `lib/operators.json` | Annuaire de 845 opérateurs, établi à partir d'OpenTravelData (CC BY 4.0) et de recherches : nom, code, pays, page de recrutement (379), e-mail (26), et 1 si l'adresse ne sert qu'aux questions. Il dit qui existe, pas qui recrute |
 | `lib/eligibility.ts` | Moteur d'éligibilité |
-| `lib/checklist.ts` | Liste guidée des pièces, et quelles compagnies s'en servent |
-| `lib/profile.ts` | Calcul des heures (ME, SE, CS-23, CS-25) et cohérence |
+| `lib/checklist.ts` | Liste guidée des pièces, et celles qui manquent à une offre |
+| `lib/profile.ts` | Calcul des heures (ME, SE, CS-23, CS-25), déductions et cohérence |
+| `lib/hours.ts`, `lib/aircraft.ts` | Lecture des heures dans un texte, et avions reconnus |
+| `components/Tracking.tsx` | Suivi des candidatures, envoyées par un agent ou ailleurs |
+| `lib/i18n.ts`, `lib/en.ts` | Français et anglais |
 | `lib/extract.ts`, `lib/read.ts`, `lib/ocr.ts`, `agent/read.ts` | Tri des pièces et lecture automatique |
 | `lib/mail.ts`, `agent/mail.ts` | Candidature par e-mail : modèle, pièces choisies, envoi |
 | `lib/smtp.ts`, `lib/providers.ts` | Boîte du candidat : serveurs, essai, envoi chiffré |
