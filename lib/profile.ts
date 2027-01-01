@@ -93,7 +93,7 @@ export function hoursOf(p: Profile, m: Metric): { min: number; max: number } | n
 }
 
 /** Ce qu'une licence prouve déjà. Ne remplit que les réponses manquantes. */
-export function implied(p: Profile): { profile: Profile; why: Partial<Record<'atplTheory' | 'mcc' | 'ir', string>> } {
+export function implied(p: Profile): { profile: Profile; why: Partial<Record<'atplTheory' | 'mcc' | 'ir' | 'types', string>> } {
   const why: ReturnType<typeof implied>['why'] = {}, next = { ...p }, has = (t: string, not?: string) => p.licences.find(l => l.type === t && l.authority !== not)
   const atpl = has('ATPL'), mpl = has('MPL'), by = (l: { type: string; authority: string }) => `${l.type} ${l.authority}`
   if (p.atplTheory === null && (atpl ?? mpl)) { next.atplTheory = true; why.atplTheory = by((atpl ?? mpl)!) }
@@ -101,6 +101,8 @@ export function implied(p: Profile): { profile: Profile; why: Partial<Record<'at
   const mcc = has('ATPL', 'FAA') ?? mpl; if (p.mcc === null && mcc) { next.mcc = 'mcc'; why.mcc = by(mcc) }
   // L'ATPL exige une IR multimoteur ; l'ATP américain porte les privilèges IFR de la classe qu'il couvre.
   const ir = atpl ?? mpl; if (p.ir === null && ir) { next.ir = ir.authority !== 'FAA' || p.ratings.includes('mepLand') || p.types?.some(x => x.valid) ? 'me' : 'se'; why.ir = by(ir) }
+  // Une qualification de type figure toujours sur un CV : si les heures y ont été lues sans elle, c'est qu'il n'y en a pas.
+  if (p.types === null && p.totalHours !== null && p.totalHours < 1500) { next.types = []; why.types = 'CV' }
   return { profile: next, why }
 }
 

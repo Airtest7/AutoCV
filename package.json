@@ -6,6 +6,7 @@
     "dev": "node scripts/dev.mjs",
     "web": "next dev -H localhost -p 3000",
     "worker": "tsx agent/worker.ts",
+    "collect": "tsx scripts/collect.ts",
     "testsite": "tsx testsite/server.ts",
     "build": "next build",
     "start": "next start -H localhost -p 3000",

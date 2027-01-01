@@ -35,6 +35,8 @@ export function db() {
     CREATE TABLE IF NOT EXISTS mailboxes (user_id TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE, address TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, login TEXT NOT NULL, secret BLOB NOT NULL, live INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sent (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, body BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT, airline TEXT NOT NULL, code TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, stage TEXT NOT NULL, next TEXT NOT NULL DEFAULT '', note BLOB NOT NULL, sent_on TEXT NOT NULL, history TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS postings (id TEXT PRIMARY KEY, source TEXT NOT NULL, body TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS sources (key TEXT PRIMARY KEY, name TEXT NOT NULL, checked_at TEXT NOT NULL, found INTEGER NOT NULL, error TEXT);
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
   // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
@@ -82,7 +84,28 @@ export function addContact(userId: string, c: { name: string; code: string; coun
 /** Un opérateur déjà contacté reste, pour garder la trace de l'envoi. */
 export const removeContact = (userId: string, offerId: string) => { db().prepare('DELETE FROM contacts WHERE user_id = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM applications WHERE user_id = ? AND offer_id = ?)').run(userId, offerId.slice(6), userId, offerId) }
 /** Offre suivie par le site, ou opérateur ajouté par ce candidat. */
-export const offerFor = (userId: string, id: string) => offerById(id) ?? listContacts(userId).find(o => o.id === id)
+export const offerFor = (userId: string, id: string) => offerById(id) ?? postingById(id) ?? listContacts(userId).find(o => o.id === id)
+
+// Annonces trouvées en ligne. Elles sont les mêmes pour tous les candidats.
+const DAY = 86_400_000, ago = (days: number) => new Date(Date.now() - days * DAY).toISOString()
+/** Une annonce retirée par la compagnie reste lisible ici, pour les candidatures déjà parties. */
+function postingById(id: string): Offer | undefined { const r = db().prepare('SELECT body, gone FROM postings WHERE id = ?').get(id) as Row | undefined; return r && { ...JSON.parse(r.body), ...(r.gone && { status: 'fermee' }) } }
+/** Annonces en ligne. Au-delà de trois semaines sans avoir été revue, une annonce n'est plus proposée. */
+export const listPostings = (): Offer[] => (db().prepare('SELECT body FROM postings WHERE gone = 0 AND last_seen > ? ORDER BY first_seen DESC, rowid').all(ago(21)) as Row[]).map(r => JSON.parse(r.body))
+/** Range ce qu'une source vient de donner. Ce qu'elle ne montre plus est retiré des offres. */
+export function savePostings(source: string, name: string, offers: Offer[], at = now()) {
+  const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET source = excluded.source, body = excluded.body, last_seen = excluded.last_seen, gone = 0')
+  db().exec('BEGIN')
+  try {
+    db().prepare('UPDATE postings SET gone = 1 WHERE source = ?').run(source)
+    for (const o of offers) put.run(o.id, source, JSON.stringify(o), at, at)
+    noteSource(source, name, offers.length, null, at); db().exec('COMMIT')
+  } catch (e) { db().exec('ROLLBACK'); throw e }
+}
+export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }
+export const listSources = () => (db().prepare('SELECT * FROM sources ORDER BY found DESC, name').all() as Row[]).map(r => ({ key: r.key as string, name: r.name as string, at: r.checked_at as string, found: r.found as number, error: r.error as string | null }))
+/** Dernier passage complet du collecteur. */
+export const lastCollect = () => ((db().prepare("SELECT checked_at FROM sources WHERE key = 'collecte'").get() as Row | undefined)?.checked_at as string | undefined) ?? null
 
 // E-mails : offer_id '' contient le modèle français, 'en' le modèle anglais.
 export const getMails = (userId: string): Record<string, Mail> =>

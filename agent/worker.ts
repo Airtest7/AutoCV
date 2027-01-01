@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { claimJob, claimProposal, claimRead, recoverJobs } from '../lib/db'
+import { collectIfDue } from './collect'
 import { processJob } from './process'
 import { propose } from './propose'
 import { readPiece } from './read'
@@ -18,6 +19,7 @@ process.on('SIGINT', stop); process.on('SIGTERM', stop)
 recoverJobs()
 console.log('Agent prêt')
 while (running && browser.isConnected()) {
+  collectIfDue(browser)
   // Une candidature qui attend le candidat libère sa place : les autres avancent.
   for (let job; busy < MAX && (job = claimJob());) { busy++; void processJob(browser, job, waiting => { busy += waiting ? -1 : 1 }).finally(() => { busy-- }) }
   for (let ask; writing < MAX && (ask = claimProposal());) { loadEnv(); writing++; void propose(ask).finally(() => { writing-- }) }

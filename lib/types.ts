@@ -91,7 +91,7 @@ export type Criterion =
   /** single : vol monopilote, donc incompatible avec OML et OCL. */
   | { t: 'medical'; cls?: '2'; single?: boolean }
   | { t: 'hours'; min: number; of?: Metric }
-  | { t: 'type'; names: string[]; pic?: number }
+  | { t: 'type'; names: string[]; pic?: number; /** Heures demandées sur ce type, toutes fonctions confondues. */ min?: number }
   | { t: 'cs25' }
   | { t: 'rating'; any: Rating[] }
   | { t: 'hoursByTraining'; integrated: number; modular: number }
@@ -114,6 +114,8 @@ export type Offer = {
   email?: string
   /** Opérateur ajouté par le candidat lui-même. */
   own?: boolean
+  /** Annonce trouvée en ligne par le collecteur. « sure » : elle donne assez de critères pour la comparer au profil. « guess » : seuil d'heures supposé. */
+  live?: { seat: 'fo' | 'captain' | 'cadet' | 'instructor' | 'pilot'; posted?: string; sure: boolean; guess?: boolean; plane?: string }
 }
 
 export type AppStatus = 'queued' | 'running' | 'needs_you' | 'submitted' | 'failed'
