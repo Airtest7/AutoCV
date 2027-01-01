@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
-import { better, emailsIn, openCall, type Address, type Company } from '../lib/contacts'
+import { better, emailsIn, openCall, rootOf, type Address, type Company } from '../lib/contacts'
 import { directory, lastCollect, listSources, noteSource, prunePostings, saveCompanies, savePostings } from '../lib/db'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
@@ -26,6 +26,8 @@ const CONTACT = /contact|kontakt|contatt|contato|impressum|imprint|iletisim|ко
 
 /** home : la source est l'accueil d'une compagnie, pas sa page de recrutement. */
 type Who = Employer & { home?: boolean; /** Compagnie de l'annuaire, dont on note la page et l'adresse. */ listed?: Company }
+/** L'annonce d'une page de groupe, rangée chez la compagnie que son titre nomme. */
+export function named(o: Offer, group: { name: string; code: string }[]): Offer { const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), t = ` ${words(o.titleEn || o.title)} `, w = group.find(g => { const n = words(g.name), short = n.replace(/ (?:air ?lines?|airways|air|aviation)$/, ''); return t.includes(` ${n} `) || (short.length > 4 && t.includes(` ${short} `)) }); return w ? { ...o, airline: w.name, code: w.code } : o }
 /** Ce qu'une lecture apprend sur une compagnie. Les initiales affichées faute de sigle officiel n'y entrent pas : deux compagnies les partagent souvent. */
 export const learned = (c: Company, contact: NonNullable<Result['contact']>): Company => ({ name: c.name, code: c.code, country: c.country, ...contact })
 const known = new Map<string, Employer>()
@@ -131,7 +133,7 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
   const today = new Date().toISOString().slice(0, 10), report: Report = { sources: 0, failed: 0, offers: 0, emails: 0, found: [] }, seen = new Set<string>()
   // Un tri plus strict s'applique aussi à ce qui a été relevé avant lui.
   prunePostings(o => !!o.live?.open || isPilotJob(o.titleEn || o.title))
-  const queue: { s: Source; who: Who }[] = [], push = (s: Source, who: Who) => { const k = keyOf(s); if (!seen.has(k)) { seen.add(k); queue.push({ s, who }) } }
+  const queue: { s: Source; who: Who }[] = [], shared = new Map<string, Who[]>(), push = (s: Source, who: Who) => { const k = keyOf(s); shared.set(k, [...(shared.get(k) ?? []), who]); if (!seen.has(k)) { seen.add(k); queue.push({ s, who }) } }
   const companies = directory(), homes = new Set<string>(); known.clear(); for (const c of companies) known.set(plain(c.name), c)
   for (const [ats, id, name, country] of fixed as [Ats, string, string, string][]) push({ ats, id }, employer(name, country))
   for (const c of companies) {
@@ -142,6 +144,8 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
   // Un passage interrompu (ordinateur en veille) reprend là où il s'était arrêté.
   const read = new Set(opt.only ? [] : listSources().filter(x => Date.now() - Date.parse(x.at) < (x.error ? (/robots|HTTP 40[134]/.test(x.error) ? 2 * EVERY : 0) : homes.has(x.key) ? WEEK : RESUME)).map(x => x.key))
   const work = queue.filter(q => !read.has(keyOf(q.s))).filter(q => !opt.only || opt.only.test(`${keyOf(q.s)} ${q.who.name}`)).slice(0, opt.limit); queue.length = 0; queue.push(...work)
+  // Une page commune à un groupe revient à la compagnie dont elle porte le nom de domaine.
+  for (const q of queue) if (q.s.ats === 'page') { const root = rootOf(new URL(q.s.id).hostname), owner = shared.get(keyOf(q.s))!.find(w => w.listed?.site && rootOf(new URL(w.listed.site).hostname) === root); if (owner) q.who = owner }
   let at = 0, busy = 0
   const one = async () => {
     for (;;) {
@@ -149,6 +153,8 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
       const { s, who } = queue[at++], key = keyOf(s); busy++
       try {
         const r = await within(200_000, readBoard(s, who, browser, today))
+        // Dans une page de groupe, l'annonce qui nomme une autre compagnie du groupe est rangée chez elle.
+        const group = (shared.get(key) ?? []).filter(w => w.name !== who.name); if (group.length) r.offers = r.offers.map(o => named(o, group))
         savePostings(key, who.name, r.offers, r.partial); if (who.listed && r.contact) { saveCompanies([learned(who.listed, r.contact)]); if (r.contact.email) report.emails++ }
         if (r.more.length) { const end = queue.splice(at); for (const m of r.more) if (!read.has(keyOf(m))) push(m, who); queue.push(...end) }
         report.offers += r.offers.length; report.found.push({ key, name: who.name, n: r.offers.length })
