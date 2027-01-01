@@ -13,10 +13,14 @@ export type Hooks = {
   onAccountReady(): void
   /** Appelé juste avant le clic qui envoie : après lui, on ne rejoue plus jamais seul. */
   onSubmit(started: boolean): void
+  /** Confie la page au candidat ; répond vrai dès que la vérification est passée. */
+  human(page: Page): Promise<boolean>
 }
 
 const MAX_STEPS = 12
-const HUMAN = 'iframe[src*="captcha" i], iframe[src*="challenges.cloudflare" i], .g-recaptcha, .h-captcha, .cf-turnstile, [data-captcha]'
+const WIDGET = 'iframe[src*="captcha" i], iframe[src*="challenges.cloudflare" i], .g-recaptcha, .h-captcha, .cf-turnstile, [data-captcha]'
+const TOKEN = '[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"], [name="captcha-response"]'
+const EXPIRED: Ask = { type: 'human', label: 'Le site demande une vérification que toi seul peux faire, et elle a expiré. Relance quand tu es prêt.' }
 const SUBMIT = /submit (my )?application|send (my )?application|envoyer (ma|la) candidature|bewerbung (absenden|senden)|enviar (mi )?(candidatura|solicitud)|^submit$|^envoyer$/i
 const NEXT = /next|continue|suivant|continuer|weiter|siguiente|create.*account|cr[ée]er.*compte|register|sign ?up|log ?in|sign ?in|connecter|connexion|apply|postuler/i
 const DONE = /application (has been )?(received|submitted)|thank you for (applying|your application)|candidature (a bien [ée]t[ée] |bien )?(re[çc]ue|envoy[ée]e|enregistr[ée]e)|bewerbung (ist )?eingegangen/i
@@ -51,13 +55,18 @@ async function readFields(page: Page): Promise<Field[]> {
   })
 }
 
+/** Une vérification visible et pas encore validée. Le simple badge reCAPTCHA ne demande rien. */
+export async function captchaPending(page: Page) {
+  return page.evaluate(([widget, token]) => {
+    const seen = [...document.querySelectorAll(widget)].filter(e => !e.closest('.grecaptcha-badge') && e.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && e.getBoundingClientRect().height > 20)
+    return seen.length > 0 && ![...document.querySelectorAll<HTMLInputElement>(token)].some(t => t.value)
+  }, [WIDGET, TOKEN])
+}
+
+const BUTTONS = 'button, input[type=submit], a[role=button], a.button'
 async function button(page: Page, pattern: RegExp) {
-  for (const b of await page.locator('button, input[type=submit], a[role=button], a.button').all()) {
-    if (!(await b.isVisible())) continue
-    const text = ((await b.textContent()) || (await b.getAttribute('value')) || '').trim()
-    if (pattern.test(text)) return b
-  }
-  return null
+  const index = await page.locator(BUTTONS).evaluateAll((all, [source, flags]) => all.findIndex(b => b.checkVisibility({ checkVisibilityCSS: true }) && new RegExp(source, flags).test((b.textContent || (b as HTMLInputElement).value || '').trim())), [pattern.source, pattern.flags])
+  return index < 0 ? null : page.locator(BUTTONS).nth(index)
 }
 const errors = (page: Page) => page.locator('[role=alert], .error, .field-error').allInnerTexts().then(t => t.map(s => s.trim()).filter(Boolean).join(' '))
 
@@ -77,12 +86,16 @@ export async function runApplication(page: Page, url: string, ctx: Context, h: H
     const problem = await errors(page)
     if (submitted) {
       // Un message d'erreur prouve que rien n'est parti. Sans message ni confirmation, on ne sait pas.
+      if (!problem && await captchaPending(page)) {
+        if (!(await h.human(page))) return { status: 'needs_you', asks: [{ type: 'human', label: "La vérification a expiré pendant l'envoi. Regarde dans ton espace candidat si la candidature est bien arrivée." }] }
+        await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {})
+        continue
+      }
       if (problem) { h.onSubmit(false); return { status: 'failed', reason: `Le site a refusé l'envoi : ${problem}` } }
       return { status: 'needs_you', asks: [{ type: 'human', label: "Le site n'a pas confirmé l'envoi. Vérifie dans ton espace candidat si la candidature est bien arrivée." }] }
     }
-    if (await page.locator(HUMAN).count()) return { status: 'needs_you', asks: [{ type: 'human', label: 'Le site demande une vérification humaine.' }] }
 
-    let fields = await readFields(page)
+    const fields = await readFields(page)
     const passwords = fields.filter(f => f.type === 'password').length
     if (passwords === 1 && !h.accountReady && step === 0) {
       const signup = page.locator('a').filter({ hasText: /create|register|sign ?up|cr[ée]er|inscri/i }).first()
@@ -96,6 +109,7 @@ export async function runApplication(page: Page, url: string, ctx: Context, h: H
     const signature = `${page.url()}|${fields.map(f => f.label).join('|')}`
     if (signature === previous) return { status: 'failed', reason: problem ? `Le site bloque cette étape : ${problem}` : "Le site ne passe pas à l'étape suivante." }
     previous = signature
+    const at = page.url()
 
     const asks: Ask[] = [], sent: string[] = []
     for (const f of fields) {
@@ -111,6 +125,18 @@ export async function runApplication(page: Page, url: string, ctx: Context, h: H
       }
     }
     if (asks.length) return { status: 'needs_you', asks }
+
+    // Juste avant de continuer : une vérification validée trop tôt expire.
+    if (await captchaPending(page)) {
+      const final = !!(await button(page, SUBMIT))
+      h.log('Vérification demandée par le site')
+      if (!(await h.human(page))) return { status: 'needs_you', asks: [EXPIRED] }
+      h.log('Vérification faite, reprise')
+      // La page a pu avancer seule, ou le candidat cliquer lui-même sur la suite, voire sur l'envoi.
+      await page.waitForTimeout(700)
+      await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {})
+      if (page.url() !== at) { if (final) { h.onSubmit(true); submitted = true } previous = ''; continue }
+    }
 
     const send = await button(page, SUBMIT), next = send ?? await button(page, NEXT)
     if (!next) return { status: 'failed', reason: "L'agent n'a pas trouvé comment continuer sur cette page." }

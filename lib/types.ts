@@ -63,6 +63,8 @@ export type Ask =
   | { type: 'question'; key: string; label: string; options?: string[] }
   | { type: 'document'; kind: DocKind; label: string }
   | { type: 'human'; label: string }
+  /** Une page attend le candidat en direct : l'agent reprend dès que la vérification est faite. */
+  | { type: 'live'; label: string }
 export type Application = {
   id: string; offerId: string; status: AppStatus; asks: Ask[]; reference: string | null
   /** L'envoi avait commencé quand l'agent s'est arrêté. */

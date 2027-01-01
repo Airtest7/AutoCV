@@ -10,7 +10,7 @@ import { createTestSite } from '../testsite/server'
 import { pilot } from './fixture'
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-'))
-const { db, addDoc, claimJob, createApplication, listApplications, markSubmitStarted, recoverJobs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
+const { db, addDoc, claimJob, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
 const { processJob } = await import('../agent/process')
 const { runApplication } = await import('../agent/run')
 
@@ -24,7 +24,22 @@ before(async () => {
   db().prepare('INSERT INTO users VALUES (?,?,?,?,?)').run('u', pilot.email, 'x', JSON.stringify(pilot), '')
 })
 after(async () => { await browser.close(); site.server.close(); db().close(); rmSync(process.env.DATA_DIR!, { recursive: true }) })
-const work = async () => { for (let j; (j = claimJob());) await processJob(browser, j) }
+/** Joue le rôle du candidat : touche la case « Je ne suis pas un robot » dès qu'une page lui est confiée. */
+const candidate = async (id: string) => {
+  const seen: string[] = []
+  for (let i = 0; i < 60; i++) {
+    const a = listApplications('u').find(x => x.id === id)!
+    if (a.asks[0]?.type === 'live' && !seen.length) {
+      assert.equal(readFrame('intrus', id), null); pushInput('intrus', id, { t: 'click', x: 0.5, y: 0.5 }); assert.equal(takeInputs(id).length, 0)
+      seen.push(readFrame('u', id)!.subarray(0, 2).toString('hex'))
+      for (let y = 0.1; y < 1; y += 0.05) pushInput('u', id, { t: 'click', x: 0.22, y })
+    }
+    if (seen.length && a.status === 'submitted') break
+    await new Promise(r => setTimeout(r, 200))
+  }
+  return seen
+}
+const work = async () => { for (let j; (j = claimJob());) { const helper = candidate(j.id); await processJob(browser, j); await Promise.race([helper, Promise.resolve()]) } }
 const get = (offer: string) => listApplications('u').find(a => a.offerId === offer)!
 
 test('pièce manquante : l’agent la demande, puis termine avec le même compte', async () => {
@@ -55,20 +70,32 @@ test('une version du CV propre à une offre passe avant celle du dossier', async
   createApplication('u', 'enter-air-fo'); await work()
   assert.match(site.received.at(-1)!.data.cv, /^cv-enter\.pdf/)
 })
+test('une version de CV adaptée part en PDF à la place du CV général', async () => {
+  const before = site.received.length
+  saveCv('u', 'sunexpress-fo', { headline: 'First Officer', summary: '', sections: [{ title: 'Experience', body: '- 205 h' }] })
+  createApplication('u', 'sunexpress-fo'); await work()
+  assert.equal(site.received.length, before + 1); assert.match(site.received.at(-1)!.data.cv, /^cv\.pdf \((?!16\))\d{3,}\)/)
+})
+test('vérification en direct : image chiffrée, gestes rejoués, page refermée', async () => {
+  const id = get('wizz-cadet').id, log = get('wizz-cadet').events.map(e => e.message)
+  assert.ok(log.includes('Vérification demandée par le site')); assert.ok(log.includes('Vérification faite, reprise'))
+  assert.equal(readFrame('u', id), null)
+  assert.equal(site.received.find(r => r.offer === 'wizz-cadet')!.data['captcha-response'], 'humain')
+})
 test('jamais deux envois : doublon refusé, interruption signalée', () => {
   const n = listApplications('u').length
   createApplication('u', 'enter-air-fo'); assert.equal(listApplications('u').length, n)
-  assert.equal(requeue('u', get('enter-air-fo').id), false)
+  assert.equal(requeue('u', get('enter-air-fo').id), false, JSON.stringify(get('enter-air-fo')))
   createApplication('u', 'copa-fo'); const job = claimJob()!; markSubmitStarted(job.id, true); recoverJobs()
   assert.equal(get('copa-fo').status, 'needs_you'); assert.ok(get('copa-fo').uncertain)
   assert.equal(requeue('u', job.id), false)
   settleSubmission('u', job.id, true); assert.equal(get('copa-fo').status, 'submitted')
 })
 test('captcha et envoi sans confirmation reviennent au candidat', async () => {
-  const pages: Record<string, string> = { '/captcha': '<div class="g-recaptcha"></div><form><input required name=x></form>', '/muet': '<form action="/vide"><button>Submit application</button></form>', '/vide': '<p>Hello</p>' }
-  const s = createServer((q, r) => r.setHeader('Content-Type', 'text/html').end(pages[q.url!.split('?')[0]] ?? '')); await new Promise<void>(r => s.listen(0, '127.0.0.1', r))
+  const pages: Record<string, string> = { '/captcha': '<div class="g-recaptcha" style="height:78px"></div><form><input name=x><button>Next</button></form>', '/muet': '<form action="/vide"><button>Submit application</button></form>', '/vide': '<p>Hello</p>' }
+  const s = createServer((q, r) => r.setHeader('Content-Type', 'text/html').end(pages[q.url!.split('?')[0]] ?? '')); s.unref(); await new Promise<void>(r => s.listen(0, '127.0.0.1', r))
   const page = await browser.newPage(), marks: boolean[] = []
-  const go = (path: string) => runApplication(page, `http://127.0.0.1:${(s.address() as AddressInfo).port}${path}`, { profile: pilot, login: '', password: '', letter: '', answers: {} }, { log() {}, file: () => null, accountReady: false, onAccountReady() {}, onSubmit: b => marks.push(b) })
+  const go = (path: string) => runApplication(page, `http://127.0.0.1:${(s.address() as AddressInfo).port}${path}`, { profile: pilot, login: '', password: '', letter: '', answers: {} }, { log() {}, file: () => null, accountReady: false, onAccountReady() {}, human: async () => false, onSubmit: b => marks.push(b) })
   const a = await go('/captcha'); assert.equal(a.status === 'needs_you' && a.asks[0].type, 'human'); assert.deepEqual(marks, [])
   const b = await go('/muet'); assert.equal(b.status === 'needs_you' && b.asks[0].type, 'human'); assert.deepEqual(marks, [true])
   await page.close(); s.close()

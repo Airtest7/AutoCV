@@ -1,95 +1,118 @@
 'use client'
 import Link from 'next/link'
-import { useState, useTransition } from 'react'
-import { apply, declare, deleteDoc, dropFiles, updateLetter } from '../app/actions'
-import type { Check } from '../lib/eligibility'
+import { useRouter } from 'next/navigation'
+import { useEffect, useState, useTransition, type ReactNode } from 'react'
+import { acceptProposal, apply, askTailoring, declare, deleteDoc, rejectProposal, updateCv, updateLetter } from '../app/actions'
+import { emptyCv, type Cv } from '../lib/cv'
+import type { ProposalState } from '../lib/db'
+import type { Check as Criterion } from '../lib/eligibility'
 import { DOC_KINDS, type DocKind, type Offer } from '../lib/types'
+import { CvEditor } from './CvEditor'
+import { Segments, Sheet, Tile } from './ui'
+import { Upload } from './Upload'
 
 export type OfferView = Pick<Offer, 'id' | 'code' | 'airline' | 'title' | 'place' | 'url' | 'status' | 'note' | 'checkedAt'> & {
-  checks: Check[]; missing: DocKind[]; letter: string; ownLetter: boolean; cv: { id: string; name: string; own: boolean } | null
+  checks: Criterion[]; missing: DocKind[]; letter: string; ownLetter: boolean; cv: Cv | null; file: { id: string; name: string; own: boolean } | null; proposal: ProposalState | null
   group: 'pret' | 'manque' | 'non' | 'fermee' | 'envoyee'
 }
+type Tab = 'cv' | 'lettre' | 'criteres'
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`
+const working = (o: OfferView) => o.proposal?.status === 'queued' || o.proposal?.status === 'running'
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-export function Upload({ kind, offerId, label, onDone }: { kind: DocKind; offerId?: string; label: string; onDone?: () => void }) {
-  const [pending, start] = useTransition(), [error, setError] = useState('')
-  return <span>
-    <label className="btn" style={{ position: 'relative' }}>{pending ? 'Envoi…' : label}
-      <input className="sr" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={pending} onChange={e => {
-        const file = e.target.files?.[0]; e.target.value = ''; if (!file) return
-        if (file.size > 10 * 1024 * 1024) return setError('Fichier de plus de 10 Mo.')
-        const form = new FormData(); form.append('files', file); form.append('kind', kind); if (offerId) form.append('offerId', offerId)
-        start(async () => { try { const r = await dropFiles(form); setError(r.refused[0] ? `Refusé : ${r.refused[0].why}.` : ''); if (!r.refused.length) onDone?.() } catch { setError("L'envoi a échoué. Réessaie.") } })
-      }} /></label>
-    {error && <span className="erreur" role="alert"> {error}</span>}
-  </span>
+/** Tout ce qui concerne une offre : ce qui part, la proposition de l'IA, les critères. */
+function OfferSheet({ o, base, ai, onClose }: { o: OfferView; base: Cv | null; ai: boolean; onClose: () => void }) {
+  const draft = o.proposal?.status === 'ready' ? o.proposal.proposal : null, editable = (o.group === 'pret' || o.group === 'manque') && !working(o)
+  const [tab, setTab] = useState<Tab>(editable || working(o) ? 'cv' : 'criteres')
+  const [cv, setCv] = useState<Cv | null>(draft?.cv ?? o.cv), [letter, setLetter] = useState(draft?.letter ?? o.letter)
+  const [pending, start] = useTransition(), [error, setError] = useState(false)
+  const run = (f: () => Promise<unknown>) => start(async () => { try { await f(); setError(false) } catch { setError(true) } })
+  const dirty = !draft && ((cv !== null && !same(cv, o.cv)) || letter !== o.letter)
+  const save = () => run(async () => { if (cv && !same(cv, o.cv)) await updateCv(o.id, cv); if (letter !== o.letter) await updateLetter(o.id, letter) })
+  const adapt = ai && base && editable && !draft && o.checks.every(c => c.state === 'ok')
+  return (
+    <Sheet code={o.code} title={o.airline} subtitle={`${o.title}, ${o.place}`} onClose={onClose} footer={draft
+      ? <><button className="btn" disabled={pending} onClick={() => run(() => rejectProposal(o.id))}>Ignorer</button><button className="btn main" disabled={pending || !cv} onClick={() => run(() => acceptProposal(o.id, cv!, letter))}>Utiliser cette version</button></>
+      : editable && tab !== 'criteres' ? <>{adapt && <button className="btn" disabled={pending || dirty} onClick={() => run(() => askTailoring([o.id]))}>{o.cv ? "Refaire avec l'IA" : "Adapter avec l'IA"}</button>}<button className="btn main" disabled={!dirty || pending} onClick={save}>{dirty ? 'Enregistrer' : 'À jour'}</button></> : undefined}>
+      <div><Segments label="Contenu" value={tab} options={[['cv', 'CV'], ['lettre', 'Lettre'], ['criteres', 'Critères']]} onPick={setTab} /></div>
+      {error && <p className="ko" role="alert">Le changement n'a pas été enregistré. Réessaie.</p>}
+      {working(o) && tab !== 'criteres' && <p className="note" role="status">L'IA adapte ton CV et ta lettre. Tu peux fermer cette fenêtre, la proposition t'attendra ici.</p>}
+      {o.proposal?.status === 'error' && tab !== 'criteres' && <p className="note alerte" role="alert">{o.proposal.error}</p>}
+      {draft && tab !== 'criteres' && <>
+        <div className="note"><b>Proposition de l'IA, à relire</b><ul>{draft.changes.map(c => <li key={c}>{c}</li>)}</ul><p>Corrige ce que tu veux. Rien ne part sans ton accord.</p></div>
+        {draft.warnings.map(w => <p className="note alerte" key={w}>{w}</p>)}
+      </>}
+      {tab === 'cv' && (cv && !working(o)
+        ? <><CvEditor cv={cv} onChange={setCv} />
+          {!draft && o.cv && <div className="ligne"><a className="btn" href={`/apercu/${o.id}`} target="_blank">Voir le PDF envoyé</a><button className="lien" disabled={pending} onClick={() => run(async () => { await updateCv(o.id, null); setCv(null) })}>Revenir au CV général</button></div>}</>
+        : <div className="carte pad pile">
+            <div>{o.file ? <><a href={`/pieces/${o.file.id}`} target="_blank"><b>{o.file.name}</b></a><p className="petit gris">{o.file.own ? 'Fichier choisi pour cette offre' : 'CV général, envoyé tel quel'}</p></> : <b>Aucun CV dans ton dossier</b>}</div>
+            {editable && <div className="ligne"><button className="btn" onClick={() => setCv(base ?? emptyCv)}>Modifier pour {o.airline}</button><Upload kind="cv" offerId={o.id} label="Envoyer un autre fichier" />
+              {o.file?.own && <button className="lien" disabled={pending} onClick={() => run(() => deleteDoc(o.file!.id))}>Revenir au CV général</button>}</div>}
+          </div>)}
+      {tab === 'lettre' && <><textarea aria-label={`Lettre pour ${o.airline}`} value={letter} readOnly={!editable} onChange={e => setLetter(e.target.value)} style={{ background: 'var(--carte)' }} />
+        {!draft && o.ownLetter && editable && <div><button className="lien" disabled={pending} onClick={() => run(async () => { await updateLetter(o.id, null); onClose() })}>Revenir à la lettre générale</button></div>}</>}
+      {tab === 'criteres' && <>
+        <ul className="liste">{[...o.checks].sort((a, b) => ['ko', 'unknown', 'ok'].indexOf(a.state) - ['ko', 'unknown', 'ok'].indexOf(b.state)).map(c => <li className="reglage" style={{ minHeight: 48 }} key={c.label}><span>{c.label}</span><span className={`petit ${c.state === 'ok' ? 'ok' : c.state === 'ko' ? 'ko' : 'attente'}`}>{c.state === 'ok' ? 'Rempli' : c.state === 'ko' ? 'Non rempli' : 'À préciser'}</span></li>)}</ul>
+        <p className="petit gris">{o.note && `${o.note} `}Critères relevés le {o.checkedAt.split('-').reverse().join('/')} sur <a href={o.url} target="_blank" rel="noreferrer">la page de {o.airline}</a>.</p></>}
+    </Sheet>
+  )
 }
 
-function Row({ o, picked, onPick }: { o: OfferView; picked?: boolean; onPick?: () => void }) {
-  const [open, setOpen] = useState(false), [letter, setLetter] = useState(o.letter), [saved, setSaved] = useState(o.letter), [pending, start] = useTransition(), [error, setError] = useState(false)
-  if (saved !== o.letter && letter === saved) { setLetter(o.letter); setSaved(o.letter) }
-  const ko = o.checks.filter(c => c.state === 'ko'), unknown = o.checks.filter(c => c.state === 'unknown')
-  const asks = unknown.filter(c => c.ask), blanks = unknown.filter(c => !c.ask)
-  const [cls, label] = o.group === 'pret' ? ['ok', 'Éligible'] : o.group === 'manque' ? ['attente', unknown.length ? 'Info manquante' : 'Pièce manquante'] : o.group === 'fermee' ? ['', 'Offre fermée'] : ['ko', plural(ko.length, 'critère non rempli', 'critères non remplis')]
-  const editable = o.group === 'pret' || o.group === 'manque'
-  const run = (f: () => Promise<unknown>) => start(async () => { try { await f(); setError(false) } catch { setError(true) } })
+function Row({ o, picked, onPick, onOpen }: { o: OfferView; picked?: boolean; onPick?: () => void; onOpen: () => void }) {
+  const [pending, start] = useTransition(), [error, setError] = useState(false)
+  const unknown = o.checks.filter(c => c.state === 'unknown'), ko = o.checks.filter(c => c.state === 'ko').length
+  const [cls, state] = working(o) ? ['actif', "L'IA écrit…"] : o.proposal?.status === 'ready' ? ['attente', 'Proposition prête'] : o.proposal?.status === 'error' ? ['ko', 'Adaptation échouée']
+    : o.group === 'non' ? ['ko', plural(ko, 'critère non rempli', 'critères non remplis')] : o.group === 'fermee' ? ['gris', 'Fermée'] : o.group === 'manque' ? ['attente', 'À compléter']
+    : o.cv || o.ownLetter || o.file?.own ? ['ok', 'Version adaptée'] : ['gris', 'CV général']
+  const say = (key: string, v: boolean) => start(async () => { try { await declare(key, v); setError(false) } catch { setError(true) } })
   return (
-    <li className={`strip ${cls}`}>
-      <div className={`rang${onPick ? '' : ' simple'}`}>
-        {onPick && <label className="case"><input type="checkbox" checked={picked} onChange={onPick} aria-label={`Postuler chez ${o.airline}`} /></label>}
-        <div className="code">{o.code}</div>
-        <div className="poste"><b>{o.airline}</b><span>{o.title}, {o.place}</span>{o.status === 'a_confirmer' && <span className="discret">Ouverture à confirmer</span>}</div>
-        <div className="cote"><span className={`etat ${cls}`}>{label}</span><button className="lien" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Fermer' : editable ? 'CV et lettre' : 'Pourquoi'}</button></div>
-      </div>
-      {o.group === 'manque' && (
-        <div className="detail" style={{ gap: 12 }}>
-          {asks.map(c => <div className="manque" key={c.ask!.key}><span>{c.ask!.question}</span><span style={{ display: 'flex', gap: 8 }}><button className="btn" disabled={pending} onClick={() => run(() => declare(c.ask!.key, true))}>Oui</button><button className="btn" disabled={pending} onClick={() => run(() => declare(c.ask!.key, false))}>Non</button></span></div>)}
-          {blanks.length > 0 && <div className="manque"><span>À préciser dans ton profil : {blanks.map(c => c.label).join(', ')}</span><Link className="btn" href="/dossier">Compléter</Link></div>}
-          {o.missing.map(k => <div className="manque" key={k}><span>Pièce demandée : {DOC_KINDS[k]}</span><Upload kind={k} label="Ajouter" /></div>)}
-        </div>)}
-      {open && (
-        <div className="detail">
-          {editable && <>
-            <div className="manque"><span><b>CV envoyé</b><br />{o.cv ? <a href={`/pieces/${o.cv.id}`} target="_blank">{o.cv.name}</a> : 'Aucun CV dans ton dossier'}</span>
-              <Upload kind="cv" offerId={o.id} label="Utiliser un autre CV pour cette offre" />
-              {o.cv?.own && <button className="lien" onClick={() => run(() => deleteDoc(o.cv!.id))}>Revenir au CV du dossier</button>}</div>
-            <div className="pile" style={{ gap: 8 }}><b id={`l-${o.id}`}>Lettre pour {o.airline}</b>
-              <textarea aria-labelledby={`l-${o.id}`} rows={13} value={letter} onChange={e => setLetter(e.target.value)} />
-              <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                <button className="btn" disabled={letter === saved || pending} onClick={() => run(async () => { await updateLetter(o.id, letter); setSaved(letter) })}>{letter === saved ? 'Lettre à jour' : 'Enregistrer la lettre'}</button>
-                {o.ownLetter && <button className="lien" disabled={pending} onClick={() => run(async () => { setLetter(saved); await updateLetter(o.id, null) })}>Revenir à la lettre du dossier</button>}
-              </div></div>
-          </>}
-          {error && <p className="erreur" role="alert">Le changement n'a pas été enregistré. Réessaie.</p>}
-          <ul className="criteres">{[...ko, ...unknown, ...o.checks.filter(c => c.state === 'ok')].map(c => <li key={c.label}><span className={`etat ${c.state === 'ok' ? 'ok' : c.state === 'ko' ? 'ko' : 'attente'}`}>{c.state === 'ok' ? 'Rempli' : c.state === 'ko' ? 'Manque' : 'À préciser'}</span><span>{c.label}</span></li>)}</ul>
-          <p className="discret">{o.note && `${o.note} `}Critères relevés le {o.checkedAt.split('-').reverse().join('/')} sur <a href={o.url} target="_blank" rel="noreferrer">la page de {o.airline}</a>.</p>
-        </div>)}
+    <li className="rang offre" style={onPick ? { gridTemplateColumns: 'auto auto minmax(0, 1fr) auto' } : undefined}>
+      {onPick && <input type="checkbox" checked={picked} onChange={onPick} aria-label={`Postuler chez ${o.airline}`} />}
+      <Tile code={o.code} />
+      <div className="titre"><b>{o.airline}</b><span className="petit gris">{o.title}, {o.place}{o.status === 'a_confirmer' && '. Ouverture à confirmer'}</span><span className={`petit ${cls}`}>{state}</span></div>
+      <button className="lien" onClick={onOpen}>{o.group === 'pret' ? (o.proposal?.status === 'ready' ? 'Relire' : 'Adapter') : 'Détails'}<span className="sr"> : {o.airline}</span></button>
+      {o.group === 'manque' && <div className="suite pile" style={{ gap: 8, gridColumn: '1 / -1', paddingTop: 8 }}>
+        {unknown.filter(c => c.ask).map(c => <div className="ligne" style={{ justifyContent: 'space-between' }} key={c.ask!.key}><span className="petit" style={{ flex: '1 1 240px' }}>{c.ask!.question}</span><span className="ligne" style={{ gap: 8 }}><button className="btn" disabled={pending} onClick={() => say(c.ask!.key, true)}>Oui</button><button className="btn" disabled={pending} onClick={() => say(c.ask!.key, false)}>Non</button></span></div>)}
+        {unknown.some(c => !c.ask) && <div className="ligne" style={{ justifyContent: 'space-between' }}><span className="petit" style={{ flex: '1 1 240px' }}>À préciser : {unknown.filter(c => !c.ask).map(c => c.label).join(', ')}</span><Link className="btn" href="/dossier/profil">Compléter mon profil</Link></div>}
+        {o.missing.map(k => <div className="ligne" style={{ justifyContent: 'space-between' }} key={k}><span className="petit" style={{ flex: '1 1 240px' }}>Pièce demandée : {DOC_KINDS[k]}</span><Upload kind={k} label="Ajouter" what={DOC_KINDS[k]} /></div>)}
+        {error && <p className="ko petit" role="alert">Réponse non enregistrée. Réessaie.</p>}
+      </div>}
     </li>
   )
 }
 
-export function Offers({ offers }: { offers: OfferView[] }) {
-  const by = (g: OfferView['group']) => offers.filter(o => o.group === g)
+export function Offers({ offers, base, ai, test }: { offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
+  const router = useRouter(), by = (g: OfferView['group']) => offers.filter(o => o.group === g)
   const ready = by('pret'), missing = by('manque'), no = by('non'), closed = by('fermee'), sent = by('envoyee')
-  const [off, setOff] = useState<string[]>([]), [mandate, setMandate] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(false)
-  const picked = ready.filter(o => !off.includes(o.id)).map(o => o.id)
+  const [off, setOff] = useState<string[]>([]), [mandate, setMandate] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(''), [open, setOpen] = useState<string | null>(null)
+  const picked = ready.filter(o => !off.includes(o.id)), fresh = picked.filter(o => !o.cv && !o.proposal), unread = picked.filter(o => o.proposal?.status === 'ready').length, busy = offers.some(working), shown = offers.find(o => o.id === open)
+  useEffect(() => { if (!busy) return; const t = setInterval(() => router.refresh(), 2500); return () => clearInterval(t) }, [busy, router])
+  const row = (o: OfferView) => <Row key={o.id} o={o} onOpen={() => setOpen(o.id)} />
   return (
     <>
-      <div className="tete"><h1>{ready.length ? `Tu peux postuler à ${plural(ready.length, 'offre', 'offres')}` : 'Aucune offre prête pour le moment'}</h1>
-        <p>{ready.length ? 'Décoche celles qui ne t’intéressent pas, et adapte ton CV ou ta lettre si besoin.' : missing.length ? 'Complète les infos ci-dessous pour débloquer tes premières offres.' : sent.length ? 'Tes candidatures sont déjà entre les mains des agents.' : 'Ton profil ne correspond à aucune des offres suivies.'}</p></div>
-      {ready.length > 0 && <ul className="strips">{ready.map(o => <Row key={o.id} o={o} picked={picked.includes(o.id)} onPick={() => setOff(x => (x.includes(o.id) ? x.filter(i => i !== o.id) : [...x, o.id]))} />)}</ul>}
-      {missing.length > 0 && <section className="groupe"><h2>Il manque quelque chose</h2><ul className="strips">{missing.map(o => <Row key={o.id} o={o} />)}</ul></section>}
-      {sent.length > 0 && <p className="groupe">{plural(sent.length, 'offre déjà confiée', 'offres déjà confiées')} aux agents. <Link href="/candidatures">Voir tes candidatures</Link></p>}
-      {closed.length > 0 && <details className="groupe"><summary>Offres fermées ({closed.length})</summary><ul className="strips">{closed.map(o => <Row key={o.id} o={o} />)}</ul></details>}
-      {no.length > 0 && <details className="groupe"><summary>Offres où tu n'es pas éligible ({no.length})</summary><ul className="strips">{no.map(o => <Row key={o.id} o={o} />)}</ul></details>}
+      <div className="tete"><h1>{ready.length ? `${plural(ready.length, 'offre', 'offres')} pour toi` : 'Aucune offre prête'}</h1>
+        <p>{ready.length ? 'Tu remplis tous les critères. Décoche celles qui ne t’intéressent pas.' : missing.length ? 'Complète les infos ci-dessous pour débloquer tes premières offres.' : sent.length ? 'Tes candidatures sont déjà entre les mains des agents.' : 'Ton profil ne correspond à aucune des offres suivies.'}</p></div>
+      {test}
+      {ready.length > 0 && (ai && base ? fresh.length > 0 && (
+        <div className="carte pad ligne" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ flex: '1 1 300px' }}><b>Un CV et une lettre par compagnie</b><p className="petit gris">L'IA part de tes versions générales, tu relis, puis ça part. Ton CV et ton profil sont envoyés à Claude, d'Anthropic.</p></div>
+          <button className="btn" disabled={pending} onClick={() => start(async () => { try { await askTailoring(fresh.map(o => o.id)); setError('') } catch { setError("L'adaptation n'a pas démarré. Réessaie.") } })}>Adapter {plural(fresh.length, 'offre', 'offres')}</button>
+        </div>) : <p className="petit gris" style={{ marginBottom: 16 }}>{ai ? 'Dépose ton CV en PDF pour que l’IA puisse l’adapter à chaque compagnie.' : "L'adaptation par l'IA n'est pas encore activée sur ce site. Tu peux déjà modifier ton CV et ta lettre pour chaque offre."}</p>)}
+      {ready.length > 0 && <ul className="liste">{ready.map(o => <Row key={o.id} o={o} picked={picked.includes(o)} onPick={() => setOff(x => (x.includes(o.id) ? x.filter(i => i !== o.id) : [...x, o.id]))} onOpen={() => setOpen(o.id)} />)}</ul>}
+      {missing.length > 0 && <section className="groupe"><h2>Presque prêtes</h2><ul className="liste">{missing.map(row)}</ul></section>}
+      {sent.length > 0 && <p className="groupe">{plural(sent.length, 'offre confiée', 'offres confiées')} aux agents. <Link href="/candidatures">Voir tes candidatures</Link></p>}
+      {closed.length > 0 && <details className="groupe"><summary>Offres fermées ({closed.length})</summary><ul className="liste">{closed.map(row)}</ul></details>}
+      {no.length > 0 && <details className="groupe"><summary>Pas encore pour toi ({no.length})</summary><ul className="liste">{no.map(row)}</ul></details>}
+      {shown && <OfferSheet key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}`} o={shown} base={base} ai={ai} onClose={() => setOpen(null)} />}
       {ready.length > 0 && (
-        <div className="envoi"><div>
-          <label><input type="checkbox" checked={mandate} onChange={e => setMandate(e.target.checked)} /><span>J'autorise les agents à créer les comptes à mon nom, à accepter les conditions des sites et à envoyer mes pièces. Mon dossier est exact.</span></label>
-          {error && <span className="erreur" role="alert">L'envoi n'a pas démarré. Réessaie.</span>}
-          <button className="btn main" disabled={!mandate || !picked.length || pending} onClick={() => start(async () => {
-            try { await apply(picked, mandate); setError(false) } catch (e) { if (String((e as { digest?: string }).digest).startsWith('NEXT_')) throw e; setError(true) }
+        <div className="action">
+          <label><input type="checkbox" checked={mandate} onChange={e => setMandate(e.target.checked)} /><span>{unread > 0 && <b className="attente">{plural(unread, 'proposition à relire', 'propositions à relire')} : sans ton accord, la version actuelle partira. </b>}J'autorise les agents à créer les comptes à mon nom, accepter les conditions des sites et envoyer mes pièces. Mon dossier est exact.</span></label>
+          {error && <span className="ko petit" role="alert">{error}</span>}
+          <button className="btn main grand" disabled={!mandate || !picked.length || pending} onClick={() => start(async () => {
+            try { await apply(picked.map(o => o.id), mandate); setError('') } catch (e) { if (String((e as { digest?: string }).digest).startsWith('NEXT_')) throw e; setError("L'envoi n'a pas démarré. Réessaie.") }
           })}>Postuler à {plural(picked.length, 'offre', 'offres')}</button>
-        </div></div>)}
+        </div>)}
     </>
   )
 }

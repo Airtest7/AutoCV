@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { dataDir, decrypt, encrypt, sitePassword } from './crypto'
+import type { Cv } from './cv'
+import type { Proposal } from './tailor'
 import { emptyProfile, type Application, type AppStatus, type Ask, type DocKind, type Profile } from './types'
 
 let handle: DatabaseSync | undefined
@@ -19,6 +21,10 @@ export function db() {
     CREATE TABLE IF NOT EXISTS applications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, status TEXT NOT NULL, asks TEXT NOT NULL DEFAULT '[]', reference TEXT, submit_started INTEGER NOT NULL DEFAULT 0, mandate_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (user_id, offer_id));
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications ON DELETE CASCADE, at TEXT NOT NULL, message TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, site TEXT NOT NULL, login TEXT NOT NULL, secret BLOB NOT NULL, ready INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, site));
+    CREATE TABLE IF NOT EXISTS cvs (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
+    CREATE TABLE IF NOT EXISTS proposals (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, status TEXT NOT NULL, body TEXT, error TEXT, PRIMARY KEY (user_id, offer_id));
+    CREATE TABLE IF NOT EXISTS live (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, frame BLOB NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS live_inputs (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications ON DELETE CASCADE, input TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
   return handle
@@ -63,6 +69,41 @@ export function saveLetter(userId: string, offerId: string, body: string | null)
   else db().prepare('INSERT INTO letters VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, body)
 }
 
+// CV : offer_id '' contient le contenu du CV général, les autres sont des versions propres à une offre.
+export const getCvs = (userId: string): Record<string, Cv> =>
+  Object.fromEntries((db().prepare('SELECT offer_id, body FROM cvs WHERE user_id = ?').all(userId) as Row[]).map(r => [r.offer_id, JSON.parse(r.body)]))
+export function saveCv(userId: string, offerId: string, cv: Cv | null) {
+  if (cv === null) db().prepare('DELETE FROM cvs WHERE user_id = ? AND offer_id = ?').run(userId, offerId)
+  else db().prepare('INSERT INTO cvs VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, JSON.stringify(cv))
+}
+/** Fichier de CV déposé pour une seule offre. */
+export const dropOfferCvFile = (userId: string, offerId: string) => { for (const d of listDocs(userId)) if (d.kind === 'cv' && d.offerId === offerId) removeDoc(userId, d.id) }
+
+// Propositions de l'IA : rien ne part tant que le candidat ne les a pas validées.
+export type ProposalState = { status: 'queued' | 'running' | 'ready' | 'error'; proposal: Proposal | null; error: string | null }
+export const getProposals = (userId: string): Record<string, ProposalState> =>
+  Object.fromEntries((db().prepare('SELECT * FROM proposals WHERE user_id = ?').all(userId) as Row[]).map(r => [r.offer_id, { status: r.status, proposal: r.body ? JSON.parse(r.body) : null, error: r.error }]))
+export const requestProposal = (userId: string, offerId: string) => { db().prepare("INSERT INTO proposals (user_id, offer_id, status) VALUES (?,?,'queued') ON CONFLICT DO UPDATE SET status = 'queued', body = NULL, error = NULL WHERE status IN ('ready','error')").run(userId, offerId) }
+export const dropProposal = (userId: string, offerId: string) => { db().prepare('DELETE FROM proposals WHERE user_id = ? AND offer_id = ?').run(userId, offerId) }
+export function claimProposal() {
+  const r = db().prepare("UPDATE proposals SET status = 'running' WHERE rowid = (SELECT rowid FROM proposals WHERE status = 'queued' ORDER BY rowid LIMIT 1) RETURNING user_id, offer_id").get() as Row | undefined
+  return r ? { userId: r.user_id as string, offerId: r.offer_id as string } : null
+}
+export const finishProposal = (userId: string, offerId: string, p: Proposal | null, error: string | null) => { db().prepare("UPDATE proposals SET status = ?, body = ?, error = ? WHERE user_id = ? AND offer_id = ? AND status = 'running'").run(p ? 'ready' : 'error', p && JSON.stringify(p), error, userId, offerId) }
+
+// Vérification en direct : l'agent publie l'image de sa page, le candidat renvoie ses gestes.
+export type LiveInput = { t: 'click'; x: number; y: number } | { t: 'drag'; x: number; y: number; x2: number; y2: number } | { t: 'type'; text: string } | { t: 'key'; key: 'Enter' | 'Backspace' | 'Tab' } | { t: 'scroll'; dy: number }
+export const publishFrame = (id: string, frame: Buffer) => { db().prepare('INSERT INTO live VALUES (?,?,?) ON CONFLICT DO UPDATE SET frame = excluded.frame, updated_at = excluded.updated_at').run(id, encrypt(frame), now()) }
+export function readFrame(userId: string, id: string) {
+  const r = db().prepare('SELECT l.frame FROM live l JOIN applications a ON a.id = l.application_id WHERE l.application_id = ? AND a.user_id = ?').get(id, userId) as Row | undefined
+  return r ? decrypt(Buffer.from(r.frame)) : null
+}
+export function pushInput(userId: string, id: string, input: LiveInput) {
+  if (db().prepare('SELECT 1 FROM live l JOIN applications a ON a.id = l.application_id WHERE a.id = ? AND a.user_id = ?').get(id, userId)) db().prepare('INSERT INTO live_inputs (application_id, input) VALUES (?,?)').run(id, JSON.stringify(input))
+}
+export const takeInputs = (id: string) => (db().prepare('DELETE FROM live_inputs WHERE application_id = ? RETURNING id, input').all(id) as Row[]).sort((a, b) => a.id - b.id).map(r => JSON.parse(r.input) as LiveInput)
+export const closeLive = (id: string) => { db().prepare('DELETE FROM live_inputs WHERE application_id = ?').run(id); db().prepare('DELETE FROM live WHERE application_id = ?').run(id) }
+
 // Candidatures
 export function listApplications(userId: string): Application[] {
   const events = db().prepare('SELECT at, message FROM events WHERE application_id = ? ORDER BY id')
@@ -105,6 +146,9 @@ export function claimJob(): Job | null {
 }
 /** Après un arrêt brutal : on reprend ce qui n'était pas parti, on signale ce qui l'était peut-être. */
 export function recoverJobs() {
+  db().exec("DELETE FROM live; DELETE FROM live_inputs; UPDATE proposals SET status = 'queued' WHERE status = 'running'")
+  // Une vérification en direct ne survit pas à la fermeture du navigateur : la candidature repart de zéro.
+  db().exec(`UPDATE applications SET status = 'running' WHERE status = 'needs_you' AND asks LIKE '%"type":"live"%'`)
   for (const r of db().prepare("SELECT id, submit_started FROM applications WHERE status = 'running'").all() as Row[]) {
     if (!r.submit_started) { setStatus(r.id, 'queued'); continue }
     logEvent(r.id, "Interruption pendant l'envoi")

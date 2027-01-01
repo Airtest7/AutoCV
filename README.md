@@ -15,6 +15,8 @@ Ouvre http://localhost:3000. La commande lance trois programmes : le site, l'age
 
 **Mode test.** Les agents ne postulent que sur le site de test. Aucune compagnie ne reçoit de dossier. La cible est choisie dans `agent/process.ts`.
 
+**Adaptation par l'IA.** Mets une clé de l'API Claude dans `.env.local` (`ANTHROPIC_API_KEY=...`), à créer sur https://platform.claude.com/settings/keys. Sans clé, tout le reste fonctionne. Le modèle est choisi dans `lib/tailor.ts` ; il impose une conservation des données de 30 jours chez Anthropic, à mentionner dans la politique de confidentialité.
+
 Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglages sont dans `.env.example`.
 
 ## Où trouver quoi
@@ -26,6 +28,9 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `lib/eligibility.ts` | Moteur d'éligibilité |
 | `lib/checklist.ts` | Liste guidée des pièces, et quelles compagnies s'en servent |
 | `lib/extract.ts` | Tri des pièces et lecture du CV |
+| `lib/cv.ts`, `lib/pdf.ts` | Contenu du CV et fabrication des PDF |
+| `lib/tailor.ts`, `agent/propose.ts` | Versions adaptées par l'IA |
+| `agent/live.ts` | Vérification en direct : la page est montrée au candidat, ses gestes sont rejoués |
 | `agent/fields.ts` | Association entre les champs d'un formulaire et le profil |
 | `agent/run.ts` | Parcours d'un site carrière |
 | `testsite` | Site carrière fictif |
@@ -35,7 +40,8 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 - Une question inconnue n'est jamais devinée : l'agent la pose au candidat, puis réutilise la réponse partout.
 - Seules les offres dont tous les critères sont remplis peuvent partir. Le serveur le revérifie.
 - Un envoi commencé n'est jamais rejoué automatiquement.
-- Un captcha est rendu au candidat, jamais contourné.
+- Un captcha est validé par le candidat, dans le site, et l'agent reprend aussitôt. Il n'est jamais contourné.
+- Une version écrite par l'IA ne part qu'après validation. Les nombres absents du dossier sont signalés.
 - Les pièces et les mots de passe des comptes créés sont chiffrés (AES-256-GCM).
 
 ## Avant une mise en ligne

@@ -1,38 +1,50 @@
 import type { Browser } from 'playwright-core'
-import { getAnswers, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, readDoc, setStatus, siteAccount, type Job } from '../lib/db'
+import { getAnswers, getCvs, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, readDoc, requeue, setStatus, siteAccount, type Job } from '../lib/db'
 import { letterFor } from '../lib/letter'
 import { offerById } from '../lib/offers'
-import { letterPdf } from './letter-pdf'
+import { cvPdf, letterPdf } from '../lib/pdf'
+import { handOver } from './live'
 import { runApplication } from './run'
 
 /** Cette version n'envoie rien aux compagnies : tout part vers le site carrière de test. */
 const target = (offerId: string) => `${process.env.TESTSITE_URL || 'http://localhost:4100'}/${offerId}`
 
-export async function processJob(browser: Browser, job: Job) {
+export async function processJob(browser: Browser, job: Job, onWait: (waiting: boolean) => void = () => {}) {
   const offer = offerById(job.offerId)
   if (!offer) return setStatus(job.id, 'failed')
   const url = target(offer.id), site = `${new URL(url).host}/${offer.id}`
   const profile = getProfile(job.userId), docs = listDocs(job.userId), letters = getLetters(job.userId)
   const letter = letterFor(letters, offer, profile)
   const pdf = await letterPdf(letter)
+  const version = getCvs(job.userId)[offer.id], ownCv = version && await cvPdf(version, profile)
   const account = siteAccount(job.userId, site, profile.email)
+  const answers = getAnswers(job.userId)
   const context = await browser.newContext({ locale: 'fr-FR' })
   context.setDefaultTimeout(15000)
   let sending = false
   try {
-    const out = await runApplication(await context.newPage(), url, { profile, login: account.login, password: account.password, letter, answers: getAnswers(job.userId) }, {
+    const out = await runApplication(await context.newPage(), url, { profile, login: account.login, password: account.password, letter, answers }, {
       log: m => logEvent(job.id, m),
       accountReady: account.ready,
       onAccountReady: () => markAccountReady(job.userId, site),
       onSubmit: started => { sending = started; markSubmitStarted(job.id, started) },
+      human: page => handOver(page, job.id, onWait),
       file: kind => {
         if (kind === 'lettre') return { name: 'lettre-de-motivation.pdf', mimeType: 'application/pdf', buffer: pdf }
+        // Pour une offre : fichier déposé exprès, sinon version adaptée, sinon CV général.
+        if (kind === 'cv' && ownCv) return { name: 'cv.pdf', mimeType: 'application/pdf', buffer: ownCv }
         const doc = pickDoc(docs, kind, offer.id), found = doc && readDoc(job.userId, doc.id)
         return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: found.data } : null
       },
     })
     if (out.status === 'submitted') setStatus(job.id, 'submitted', { reference: out.reference })
-    else if (out.status === 'needs_you') { logEvent(job.id, "L'agent attend ta réponse"); setStatus(job.id, 'needs_you', { asks: out.asks }) }
+    else if (out.status === 'needs_you') {
+      logEvent(job.id, "L'agent attend ta réponse")
+      setStatus(job.id, 'needs_you', { asks: out.asks })
+      // La réponse a pu arriver pendant ce temps, pour une autre compagnie.
+      const now = getAnswers(job.userId)
+      if (out.asks.every(a => a.type === 'question' && !(a.key in answers) && a.key in now)) requeue(job.userId, job.id)
+    }
     else { logEvent(job.id, out.reason); setStatus(job.id, 'failed') }
   } catch (e) {
     console.error(job.id, e)

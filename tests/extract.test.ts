@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { letterPdf } from '../agent/letter-pdf'
+import { letterPdf } from '../lib/pdf'
 import { classify, mergeProfile, pdfText, readCv, sniff } from '../lib/extract'
 import { emptyProfile } from '../lib/types'
 
