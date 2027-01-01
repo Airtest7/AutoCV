@@ -3,7 +3,7 @@ import { getAnswers, getCvs, getMailbox, getMails, keepSent, offerFor, getLetter
 import { letterFor, letterLang } from '../lib/letter'
 import { imapProblem, saveDraft } from '../lib/drafts'
 import { MAIL_BYTES, mailFor } from '../lib/mail'
-import { cvPdf, letterPdf } from '../lib/pdf'
+import { readPiece, renderCv, renderLetter } from '../lib/render'
 import { handOver } from './live'
 import type { Attachment } from '../lib/smtp'
 import { deliver, waitTurn } from './mail'
@@ -15,8 +15,10 @@ const target = (offerId: string) => `${process.env.TESTSITE_URL || 'http://local
 
 /** Pièces d'une candidature. Pour une offre : fichier déposé exprès, sinon version adaptée, sinon dossier général. */
 async function pieces(userId: string, offer: Offer) {
-  const profile = getProfile(userId), docs = listDocs(userId), letters = getLetters(userId), letter = letterFor(letters, offer, profile), pdf = await letterPdf(letter)
-  const version = getCvs(userId)[offer.id], ownCv = version && await cvPdf(version, profile)
+  const profile = getProfile(userId), docs = listDocs(userId), letters = getLetters(userId), letter = letterFor(letters, offer, profile), lang = letterLang(offer)
+  const pdf = await renderLetter(userId, letter, { to: offer.airline, about: lang === 'fr' ? offer.title : offer.titleEn, lang, date: new Date().toISOString().slice(0, 10) })
+  // Un CV créé ici est redessiné au moment de partir, avec le profil du jour.
+  const version = getCvs(userId)[offer.id], ownCv = version && await renderCv(userId, version), general = pickDoc(docs, 'cv', offer.id), made = general?.made ? (await readPiece(userId, general.id))!.data : null
   const file = (kind: DocKind) => {
     if (kind === 'lettre') {
       const own = pickLetter(docs, letters, offer.id, letterLang(offer)), found = own && readDoc(userId, own.id)
@@ -24,7 +26,7 @@ async function pieces(userId: string, offer: Offer) {
     }
     if (kind === 'cv' && ownCv) return { name: 'cv.pdf', mimeType: 'application/pdf', buffer: ownCv }
     const doc = pickDoc(docs, kind, offer.id), found = doc && readDoc(userId, doc.id)
-    return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: found.data } : null
+    return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: kind === 'cv' && made ? made : found.data } : null
   }
   return { profile, letter, file }
 }

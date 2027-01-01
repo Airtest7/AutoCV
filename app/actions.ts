@@ -4,8 +4,11 @@ import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
+import { NAME } from '../lib/brand'
 import { cleanCv, parseCv, type Cv } from '../lib/cv'
-import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, setDocLabel, draftsSent, dropDraft, settleSubmission } from '../lib/db'
+import { renderCv } from '../lib/render'
+import { cleanStyle, type Style } from '../lib/style'
+import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, setDocLabel, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
 import { companyKey } from '../lib/contacts'
 import { cleanMail, isEmail, type Mail } from '../lib/mail'
@@ -57,7 +60,8 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
     if (kind === 'lettre' && !offerId && isLang(said)) for (const d of listDocs(user.id)) if (d.kind === 'lettre' && !d.offerId && d.lang === said) removeDoc(user.id, d.id)
     const id = addDoc(user.id, { kind, filename: name, mime, offerId, lang, label: kind === 'perso' ? docLabel(name.replace(/\.[a-z0-9]{2,4}$/i, '')) : null }, data)
     res.added.push({ id, name, kind })
-    if (kind === 'cv' && !offerId) saveCv(user.id, '', null)
+    // Un nouveau fichier prend la place du CV créé ici, dont le contenu reste en mémoire.
+    if (kind === 'cv' && !offerId) { for (const d of listDocs(user.id)) if (d.made && !d.offerId) removeDoc(user.id, d.id); saveCv(user.id, '', null) }
     if (kind === 'cv' && !offerId && text) {
       const profile = editProfile(user.id, p => { const m = mergeProfile(p, readCv(text, lines), { name, kind }); res.filled.push(...m.filled); return m.profile })
       saveCv(user.id, '', parseCv(text, profile))
@@ -145,7 +149,7 @@ export async function setRealMail(live: boolean): Promise<string | null> {
   const u = await requireUser(), box = getMailbox(u.id), p = getProfile(u.id); if (!box) return null
   if (live === true) {
     const problem = SERVERS[providerOf(box.address) ?? 'autre'] ? null : await serverProblem(box.host, box.port); if (problem) return problem
-    try { await sendVia(box, { from: { name: `${p.firstName} ${p.lastName}`.trim(), address: box.address }, to: box.address, subject: 'Essai : tes candidatures peuvent partir de cette adresse', body: "Bonjour,\n\nSi tu lis ce message, l'envoi direct fonctionne.\nAucune compagnie n'a reçu d'e-mail.\n\nAuto CV pilote" }) } catch (e) { return smtpProblem(e) }
+    try { await sendVia(box, { from: { name: `${p.firstName} ${p.lastName}`.trim(), address: box.address }, to: box.address, subject: 'Essai : tes candidatures peuvent partir de cette adresse', body: `Bonjour,\n\nSi tu lis ce message, l'envoi direct fonctionne.\nAucune compagnie n'a reçu d'e-mail.\n\n${NAME}` }) } catch (e) { return smtpProblem(e) }
   }
   setMailboxLive(u.id, live === true); revalidatePath('/', 'layout'); return null
 }
@@ -174,6 +178,19 @@ export async function updateCv(offerId: string, cv: Cv | null) {
   saveCv(u.id, offerId, cv && cleanCv(cv))
   revalidatePath('/', 'layout')
 }
+
+/** Le CV créé ici devient le CV général. Le fichier déposé reste dans le dossier, et revient dès que celui-ci est retiré. */
+export async function designCv(style: Style, cv: Cv) {
+  const u = await requireUser(), p = getProfile(u.id), next = cleanCv(cv)
+  saveDesign(u.id, 'cv', cleanStyle(style)); saveCv(u.id, '', next); saveDraft(u.id, next)
+  for (const d of listDocs(u.id)) if (d.made && !d.offerId) removeDoc(u.id, d.id)
+  addDoc(u.id, { kind: 'cv', filename: `CV ${`${p.firstName} ${p.lastName}`.trim()}`.trim().replace(/[\/\\:"]/g, ' ') + '.pdf', mime: 'application/pdf', made: true }, await renderCv(u.id, next))
+  revalidatePath('/', 'layout')
+}
+/** Retour au fichier déposé par le candidat. Le style choisi reste en mémoire. */
+export async function useOwnCv() { const u = await requireUser(); for (const d of listDocs(u.id)) if (d.made && !d.offerId) removeDoc(u.id, d.id); saveCv(u.id, '', null); revalidatePath('/', 'layout') }
+/** Style de la lettre. Sans style propre, elle prend celui du CV. */
+export async function designLetter(style: Style | null) { const u = await requireUser(); saveDesign(u.id, 'lettre', style && cleanStyle(style)); revalidatePath('/', 'layout') }
 
 /** Demande une version adaptée. Seules les offres où le candidat est éligible sont concernées. */
 export async function askTailoring(offerIds: string[]) {

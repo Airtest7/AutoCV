@@ -19,6 +19,13 @@ function models() {
 /** Pages utiles d'un long document : le début, et la fin où se trouvent les totaux d'un carnet. */
 export const usefulPages = (n: number) => [...new Set([1, 2, n - 1, n])].filter(i => i >= 1 && i <= n).sort((a, b) => a - b)
 
+/** Pages d'un PDF en images. */
+export async function pageImages(data: Buffer, pages: number[], scale = 2): Promise<Buffer[]> {
+  const { getDocumentProxy, renderPageAsImage } = await import('unpdf'), count = (await getDocumentProxy(new Uint8Array(data))).numPages, out: Buffer[] = []
+  for (const page of pages) if (page >= 1 && page <= count) out.push(Buffer.from(await renderPageAsImage(new Uint8Array(data), page, { canvasImport: () => import('@napi-rs/canvas'), scale })))
+  return out
+}
+
 /** Texte et colonnes d'une pièce : ceux du PDF s'ils existent, sinon lecture de l'image. */
 export async function readText(data: Buffer, mime: string): Promise<{ text: string; lines: Line[] }> {
   if (mime === 'application/pdf') { const r = await pdfRead(data); if (r.text.trim().length > 40) return r }

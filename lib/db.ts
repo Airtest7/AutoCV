@@ -13,6 +13,7 @@ import { isPilotJob } from './posting'
 import type { Proposal } from './tailor'
 import { providerOf, SERVERS } from './providers'
 import { normalizeProfile } from './profile'
+import { cleanStyle, type Style } from './style'
 import { type Application, type AppStatus, type Ask, type DocKind, type Offer, type Profile, type MailMode, type Track } from './types'
 
 let handle: DatabaseSync | undefined
@@ -30,6 +31,7 @@ export function db() {
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications ON DELETE CASCADE, at TEXT NOT NULL, message TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, site TEXT NOT NULL, login TEXT NOT NULL, secret BLOB NOT NULL, ready INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, site));
     CREATE TABLE IF NOT EXISTS cvs (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
+    CREATE TABLE IF NOT EXISTS designs (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, kind TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, kind));
     CREATE TABLE IF NOT EXISTS proposals (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, status TEXT NOT NULL, body TEXT, error TEXT, PRIMARY KEY (user_id, offer_id));
     CREATE TABLE IF NOT EXISTS live (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, frame BLOB NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS live_inputs (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications ON DELETE CASCADE, input TEXT NOT NULL);
@@ -45,8 +47,9 @@ export function db() {
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
   // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
+  // « made » : CV mis en page par le site, redessiné à chaque envoi. « info » : ce que la lecture a reconnu. « part » : pièces sorties d'un même PDF.
   // « lang » dit à qui va une lettre déposée en fichier : compagnies françaises, autres, ou les deux si on ne sait pas.
-  for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT', "documents ADD COLUMN label TEXT", "mailboxes ADD COLUMN imap TEXT NOT NULL DEFAULT ''"]) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
+  for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT', "documents ADD COLUMN label TEXT", 'documents ADD COLUMN made INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN info TEXT', 'documents ADD COLUMN part TEXT', "mailboxes ADD COLUMN imap TEXT NOT NULL DEFAULT ''"]) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
   return handle
 }
 const now = () => new Date().toISOString()
@@ -74,6 +77,13 @@ export function claimRead(): ReadJob | null {
 export const finishRead = (docId: string, status: 'done' | 'error', filled: number, error: string | null = null) => { db().prepare('UPDATE reads SET status = ?, filled = ?, error = ? WHERE doc_id = ?').run(status, filled, error, docId) }
 export const getReads = (userId: string): Record<string, ReadState> =>
   Object.fromEntries((db().prepare('SELECT r.* FROM reads r JOIN documents d ON d.id = r.doc_id WHERE d.user_id = ?').all(userId) as Row[]).map(r => [r.doc_id, { mode: r.mode, status: r.status, filled: r.filled, error: r.error }]))
+
+// Mise en page choisie pour le CV et pour la lettre.
+export const getDesigns = (userId: string): { cv?: Style; lettre?: Style } => Object.fromEntries((db().prepare("SELECT kind, body FROM designs WHERE user_id = ? AND kind <> 'texte'").all(userId) as Row[]).map(r => [r.kind, cleanStyle(JSON.parse(r.body))]))
+export const saveDesign = (userId: string, kind: 'cv' | 'lettre', style: Style | null) => { if (!style) db().prepare('DELETE FROM designs WHERE user_id = ? AND kind = ?').run(userId, kind); else db().prepare('INSERT INTO designs VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, kind, JSON.stringify(style)) }
+/** Contenu du CV créé ici. Il reste en mémoire même quand le candidat repasse à son propre fichier. */
+export const getDraft = (userId: string): Cv | null => { const r = db().prepare("SELECT body FROM designs WHERE user_id = ? AND kind = 'texte'").get(userId) as Row | undefined; return r ? JSON.parse(r.body) : null }
+export const saveDraft = (userId: string, cv: Cv) => { db().prepare("INSERT INTO designs VALUES (?,'texte',?) ON CONFLICT DO UPDATE SET body = excluded.body").run(userId, JSON.stringify(cv)) }
 
 // Opérateurs ajoutés par le candidat, avec l'adresse où il veut écrire.
 const toOffer = (r: Row): Offer => ({
@@ -165,15 +175,17 @@ export const getSent = (userId: string): Record<string, SentMail> =>
   Object.fromEntries((db().prepare('SELECT s.* FROM sent s JOIN applications a ON a.id = s.application_id WHERE a.user_id = ?').all(userId) as Row[]).map(r => [r.application_id, JSON.parse(decrypt(Buffer.from(r.body)).toString())]))
 
 // Pièces : les fichiers sont chiffrés sur le disque.
-export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null; /** Nom donné par le candidat à un fichier personnel. */ label?: string | null }
-const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null, label: r.label ?? null })
+/** Ce que la lecture a reconnu dans une pièce. */
+export type DocInfo = { expires?: string; detail?: string; /** Reconnue par la lecture de l'image. */ ocr?: boolean }
+export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null; /** Nom donné par le candidat à un fichier personnel. */ label?: string | null; made?: boolean; info?: DocInfo | null; part?: string | null }
+const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null, label: r.label ?? null, made: !!r.made, info: r.info ? JSON.parse(r.info) : null, part: r.part ?? null })
 const pieceFile = (id: string) => join(dataDir(), 'pieces', id)
 
 export const listDocs = (userId: string) => (db().prepare('SELECT * FROM documents WHERE user_id = ? ORDER BY created_at, rowid').all(userId) as Row[]).map(toDoc)
-export function addDoc(userId: string, d: { kind: DocKind; filename: string; mime: string; offerId?: string | null; lang?: 'fr' | 'en' | null; label?: string | null }, data: Buffer) {
+export function addDoc(userId: string, d: { kind: DocKind; filename: string; mime: string; offerId?: string | null; lang?: 'fr' | 'en' | null; label?: string | null; made?: boolean; info?: DocInfo | null; part?: string | null }, data: Buffer) {
   const id = randomUUID()
   writeFileSync(pieceFile(id), encrypt(data), { mode: 0o600 })
-  db().prepare('INSERT INTO documents (id, user_id, offer_id, kind, filename, mime, size, created_at, lang, label) VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, userId, d.offerId ?? null, d.kind, d.filename, d.mime, data.length, now(), d.lang ?? null, d.label ?? null)
+  db().prepare('INSERT INTO documents (id, user_id, offer_id, kind, filename, mime, size, created_at, lang, label, made, info, part) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, userId, d.offerId ?? null, d.kind, d.filename, d.mime, data.length, now(), d.lang ?? null, d.label ?? null, d.made ? 1 : 0, d.info ? JSON.stringify(d.info) : null, d.part ?? null)
   return id
 }
 export function readDoc(userId: string, id: string) {
@@ -188,6 +200,7 @@ export function removeDoc(userId: string, id: string) {
 }
 /** Nom d'un fichier personnel, repris comme nom de la pièce jointe. */
 export const setDocLabel = (userId: string, id: string, label: string) => { db().prepare("UPDATE documents SET label = ? WHERE id = ? AND user_id = ? AND kind = 'perso'").run(label, id, userId) }
+export const setDocInfo = (userId: string, id: string, info: DocInfo | null) => { db().prepare('UPDATE documents SET info = ? WHERE id = ? AND user_id = ?').run(info && Object.keys(info).length ? JSON.stringify(info) : null, id, userId) }
 export const setDocKind = (userId: string, id: string, kind: DocKind) => { db().prepare('UPDATE documents SET kind = ? WHERE id = ? AND user_id = ?').run(kind, id, userId) }
 /** La version propre à l'offre passe avant celle du dossier ; à défaut, la plus récente. */
 export const pickDoc = (docs: Doc[], kind: DocKind, offerId: string) =>
