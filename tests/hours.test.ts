@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { findAircraft } from '../lib/aircraft'
 import { mergeProfile, readCv, readHours } from '../lib/extract'
+import { readHoursOf, textLines, type Line } from '../lib/hours'
 import { grid, hoursOf, implied } from '../lib/profile'
 import { emptyProfile, type Profile } from '../lib/types'
 
@@ -69,4 +70,39 @@ test('une qualification lue complète la liste sans toucher à la saisie', () =>
   const { profile } = mergeProfile({ ...emptyProfile, types: [mine] }, readHours('A320: 500 h (dont 120 h CDB)\nATR 72: 300 h'), src)
   assert.deepEqual(profile.types!.map(t => [t.name, t.pic, t.total]), [['A320', 50, 500], ['ATR 42/72', null, 300]])
   assert.equal(mergeProfile({ ...emptyProfile, types: [] }, readHours('A320: 500 h'), src).profile.types!.length, 0)
+})
+
+const plane = (name: string, v: object) => ({ name, cs: '25', pic: null, sic: null, total: null, last: '', valid: true, ...v })
+test('ce qui n’est pas une heure d’avion ne compte jamais comme telle', () => {
+  has('Total time 420\nNight landings 120\nTotal landings 900\nNight 35', { totalHours: 420, extras: { night: 35 } })
+  has('Helicopter 800 h PIC / Aeroplane 220 h total, 90 h PIC', { totalHours: 220, picHours: 90 })
+  has('HELICOPTER\nTotal 800\nPIC 500\nAEROPLANE\nTotal 220\nPIC 90', { totalHours: 220, picHours: 90 })
+  has('215h avion, 60h ULM, 120h planeur', { totalHours: 215 })
+  has('Total hours: 265 (including 60 simulator)', { totalHours: 205, extras: { sim: 60 } })
+  has('Total avion : 205h\nTotal (avion + simulateur) : 265h', { totalHours: 205 }); has('Total hors simulateur : 205 h', { totalHours: 205 })
+  has('SPA: 350h MPA: 1750h', { extras: { multiCrew: 1750 } }); has('Last 6 months: 300h\nLast 12 months: 620h', { extras: { recent12: 620 } })
+})
+test('listes à barres, parenthèses et « dont »', () => {
+  has('SE / ME : 180h / 45h\nPIC / SIC : 102h / 300h', { picHours: 102, totals: { se: 180, me: 45, sic: 300 } }); has('Total/PIC/ME/IFR: 215/102/28/52', { totalHours: 215, picHours: 102, totals: { me: 28 }, extras: { ifr: 52 } }); has('Jour / Nuit : 190h / 25h', { extras: { night: 25 } })
+  has('PICUS 120h\nPIC (incl. PICUS) 340h', { picHours: 340, totals: { picus: 120 } }); has('CDB 1200 h (dont 300 h ME)\nTotal 1850', { totalHours: 1850, picHours: 1200, totals: { picMe: 300 } }); has('Nuit : 35 h (CDB 20 h)', { extras: { night: 35 } })
+  has('215 h dont 102 CDB, dont 28 ME, dont 52 IFR', { totalHours: 215, picHours: 102, totals: { me: 28 }, extras: { ifr: 52 } }); has('I have logged 1,850 hours of which 1,200 as pilot in command', { totalHours: 1850, picHours: 1200 }); has('I am a commercial pilot with 250 hours, including 30 multi-engine and 100 PIC.', { totalHours: 250, picHours: 100, totals: { me: 30 } })
+  has('A320 500 h, total 3500 h', { totalHours: 3500, types: [plane('A320', { total: 500 })] }); has('Copilote A320 (650h dont 30h PICUS)', { types: [plane('A320', { sic: 650 })] }); has('ATR 600 h, King Air 200 h', { types: [plane('ATR 42/72', { total: 600 }), plane('BE90/200/300', { cs: '23', total: 200 })] })
+  has('SEP 165\n  PIC 70\n  Dual 95\nMEP 40\n  PIC 12\n  Dual 28\nTotal 205', { totalHours: 205, hours: { sep: { pic: 70, dual: 95 }, mep: { pic: 12, dual: 28 } } }); has('SEP      PIC 70h     DC 95h', { hours: { sep: { pic: 70, dual: 95 } } })
+})
+test('abréviations, autres langues, nombres qui ressemblent à des années', () => {
+  has('215 HDV (102 CDB) / 28 ME / 52 IFR', { totalHours: 215, picHours: 102, totals: { me: 28 }, extras: { ifr: 52 } }); has('Gesamtflugzeit: 2.350 Std\nPIC 1.200 Std', { totalHours: 2350, picHours: 1200 })
+  has('Horas totales: 215\nPiloto al mando: 102\nMultimotor: 28\nInstrumentos: 52', { totalHours: 215, picHours: 102, totals: { me: 28 }, extras: { ifr: 52 } }); has('Total flying hours: 2026\nPIC: 1990', { totalHours: 2026, picHours: 1990 }); has('Turboprop: 900h\nJet: 1450h\nPiston twin: 45h', { totals: { turbine: 2350, jet: 1450 }, hours: { mep: { other: 45 } } })
+  has('Heures CS25 CDB : 500h\nHeures CS25 copilote : 1 200h', { totals: { cs25: 1700, picTurbine: 500 } }); has('85h 90 derniers jours', { extras: { recent90: 85 } })
+})
+test('poste écrit au-dessus de ses heures, tableaux de PDF', () => {
+  has('First Officer ATR 72-600\nAir Exemple, 2021 - 2023, 1100 h\nFlight Instructor FI(A)\nAéroclub de Lyon\n2019 - 2021, 480 h', { types: [plane('ATR 42/72', { sic: 1100 })], extras: { instructor: 480 } })
+  const at = (...rows: [number, string][][]): Line[] => rows.map(r => r.map(([x, text]) => ({ x, w: text.length * 5, text })))
+  assert.deepEqual(readHoursOf(at([[140, 'Aeroplane'], [220, 'Helicopter'], [300, 'Total']], [[40, 'PIC'], [140, '90'], [220, '500'], [300, '590']], [[40, 'Total'], [140, '220'], [220, '800'], [300, '1020']])).found, { totalHours: 220, picHours: 90 })
+  assert.deepEqual(readHoursOf(at([[40, 'Type'], [140, 'Hours'], [220, 'Landings'], [300, 'PIC']], [[40, 'PA-28'], [140, '120'], [220, '310'], [300, '70']], [[40, 'Total'], [140, '120'], [220, '310'], [300, '70']])).found, { totalHours: 120, picHours: 70, hours: { sep: { pic: 70, other: 50 } } })
+})
+test('dans le doute, le nombre est montré au candidat au lieu d’être rangé au hasard', () => {
+  const ask = (s: string) => readHoursOf(textLines(s)).notes.filter(x => x.why).map(x => [x.n, x.path, x.why])
+  assert.deepEqual(ask('Total 850 h\nHeures d’instruction : 480 h'), [[480, null, 'vague']]); assert.deepEqual(ask('Total 205 h\nVoltige : 30 h'), [[30, null, 'inconnu']]); assert.deepEqual(ask('CPL(A) ME IR – 215 h'), [[215, null, 'vague']])
+  assert.deepEqual(ask('Total 205 h\nPIC 750 h'), [[750, null, 'trop']]); assert.equal(readHours('Total 205 h\nPIC 750 h').picHours, undefined); assert.deepEqual(ask('PIC 70 h\nPIC 102 h'), [[102, 'picHours', 'deux']])
+  assert.deepEqual(readHoursOf(textLines('Total : 205 h\nCDB : 75 h')).notes, [{ line: 'CDB : 75 h', n: 75, path: 'picHours' }, { line: 'Total : 205 h', n: 205, path: 'totalHours' }])
 })
