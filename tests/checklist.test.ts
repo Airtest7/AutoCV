@@ -30,9 +30,9 @@ test('une pièce ou une case que peu d’offres demandent reste cachée', () => 
   assert.deepEqual(needs(emptyProfile, [offer('t', { criteria: [{ t: 'height', min: 160, max: 190 }] })]), ['height']); assert.deepEqual(needs(emptyProfile, []), []); assert.deepEqual(needs(emptyProfile, [offer('h', { criteria: [{ t: 'hours', min: 100, of: 'xc' }, { t: 'hours', min: 200 }] })]), ['h.xc'])
 })
 test('catalogue : une annonce en ligne confirme la fiche de la compagnie, plusieurs la remplacent', () => {
-  const fixed = offer('fiche', { airline: 'Acme Airlines', country: 'US', title: 'Copilote', titleEn: 'First Officer', status: 'a_confirmer' }), a = live('a', { airline: 'Acme', country: 'US', url: 'https://a' }), b = live('b', { airline: 'Acme', country: 'US' }), other = live('c', { airline: 'Autre', country: 'FR' })
+  const fixed = offer('fiche', { airline: 'Acme Airlines', country: 'US', title: 'Copilote', titleEn: 'First Officer', status: 'a_confirmer' }), a = live('a', { airline: 'Acme', country: 'US', url: 'https://a' }), b = live('b', { airline: 'Acme', country: 'US', place: 'Denver', url: 'https://b' }), twin = live('a2', { airline: 'Acme', country: 'US', url: 'https://a2' }), other = live('c', { airline: 'Autre', country: 'FR' })
   const one = catalog([a, other], [fixed]); assert.deepEqual(one.map(o => [o.id, o.status, o.url]), [['fiche', 'ouverte', 'https://a'], ['c', 'ouverte', OFFERS[0].url]])
-  assert.deepEqual(catalog([a, b], [fixed]).map(o => o.id), ['a', 'b']); assert.deepEqual(catalog([], [fixed]).map(o => o.status), ['a_confirmer'])
+  assert.deepEqual(catalog([a, b], [fixed]).map(o => o.id), ['a', 'b']); assert.deepEqual(catalog([a, twin], [fixed]).map(o => o.id), ['fiche'], 'la même annonce relevée deux fois ne compte qu’une fois'); assert.deepEqual(catalog([], [fixed]).map(o => o.status), ['a_confirmer'])
 })
 test('la question qui débloque le plus d’offres passe en premier, sans compter les offres déjà perdues', () => {
   const p: Profile = { ...emptyProfile, totalHours: 250 }, mcc = { t: 'mcc' as const }, uprt = { t: 'flag' as const, field: 'uprt' as const }
