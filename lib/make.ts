@@ -6,11 +6,11 @@ import { RATINGS, type Metric, type Profile } from './types'
 
 /** CV et lettre écrits à partir du profil. Chaque phrase reprend une information du candidat : rien n'est inventé, rien n'est arrondi. */
 type Lang = 'fr' | 'en'
-const num = (n: number, l: Lang) => n.toLocaleString(l === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 2 })
+export const num = (n: number, l: Lang) => n.toLocaleString(l === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 2 })
 const day = (iso: string, l: Lang, us = false) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(l === 'fr' ? 'fr-FR' : us ? 'en-US' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).replace(/^1 (?=\p{L})/u, l === 'fr' ? '1er ' : '1 ')
 const both = (l: Lang, fr: string, en: string) => (l === 'fr' ? fr : en)
 /** Une valeur n'est donnée que si elle est sûre. */
-const sure = (p: Profile, m: Metric) => { const h = hoursOf(p, m); return h && h.min === h.max && h.min > 0 ? h.min : null }
+export const sure = (p: Profile, m: Metric) => { const h = hoursOf(p, m); return h && h.min === h.max && h.min > 0 ? h.min : null }
 const HOURS: [Metric, string, string][] = [['total', 'Total', 'Total'], ['pic', 'Commandant de bord', 'PIC'], ['sic', 'Copilote', 'SIC'], ['me', 'Multimoteur', 'Multi-engine'], ['turbine', 'Turbine', 'Turbine'], ['jet', 'Jet', 'Jet'], ['cs25', 'CS-25', 'CS-25 / Part 25'], ['multiCrew', 'Équipage multiple', 'Multi-crew'], ['ifr', 'IFR', 'IFR'], ['night', 'Nuit', 'Night'], ['instructor', 'Instruction donnée', 'Instruction given'], ['sim', 'Simulateur', 'Simulator']]
 const licence = (x: Profile['licences'][number]) => (x.authority === 'FAA' ? `${{ PPL: 'Private', CPL: 'Commercial', ATPL: 'ATP', MPL: 'MPL' }[x.type]} FAA` : `${x.type}(A) ${x.authority}`)
 const rating = (r: Profile['ratings'][number], l: Lang) => (l === 'fr' ? RATINGS[r] : EN[RATINGS[r]] ?? RATINGS[r])
@@ -34,7 +34,7 @@ export function fromProfile(raw: Profile, l: Lang): Partial<Record<From, Section
 }
 /** Sujet d'une section écrite à la main, pour ne pas dire deux fois la même chose. */
 const TOPIC: [From, RegExp][] = [['hours', /heures? de vol|flight (?:hours|time|experience)|exp[ée]rience (?:de vol|a[ée]ronautique)|^hours$|^heures$/i], ['types', /type rating|qualifications? de type/i], ['licences', /licen|^qualifications?$|^ratings?$|certificat(?:e|ion)s?$/i], ['medical', /m[ée]dical/i], ['languages', /langu/i], ['available', /disponib|availab/i]]
-const topic = (s: Section): From | null => s.from ?? TOPIC.find(([, r]) => r.test(s.title.trim()))?.[0] ?? null
+export const topic = (s: Section): From | null => s.from ?? TOPIC.find(([, r]) => r.test(s.title.trim()))?.[0] ?? null
 const EXP = /exp[ée]rience|employment|parcours|career/i, EDU = /formation|education|training|dipl[ôo]me/i
 
 export function headline(raw: Profile, l: Lang) {
@@ -52,8 +52,13 @@ export function summary(raw: Profile, l: Lang) {
 
 /** CV complet : ce que le profil sait, plus les expériences, formations et autres sections déjà présentes dans l'ancien CV. */
 const TITLES: [RegExp, string, string][] = [[/^exp[ée]riences?( professionnelles?)?$|^(work |professional )?experience$/i, 'Expérience', 'Experience'], [/^formations?$|^education$/i, 'Formation', 'Education'], [/^comp[ée]tences$|^skills$/i, 'Compétences', 'Skills'], [/^(centres? d.)?int[ée]r[êe]ts$|^loisirs$|^interests$|^hobbies$/i, 'Centres d’intérêt', 'Interests'], [/^r[ée]f[ée]rences$/i, 'Références', 'References']]
+/** Nom d'un type d'heures sur un CV. */
+export const hourName = (m: Metric, l: Lang): string => { const h = HOURS.find(([k]) => k === m) ?? MORE.find(([k]) => k === m); return h ? both(l, h[1], h[2]) : '' }
+const MORE: [Metric, string, string][] = [['picus', 'PICUS', 'PICUS'], ['dual', 'Double commande', 'Dual received'], ['se', 'Monomoteur', 'Single-engine'], ['picMe', 'Commandant de bord multimoteur', 'Multi-engine PIC'], ['picTurbine', 'Commandant de bord sur turbine', 'Turbine PIC'], ['cs23', 'CS-23', 'CS-23 / Part 23'], ['xc', 'Navigation', 'Cross-country'], ['recent12', '12 derniers mois', 'Last 12 months'], ['recent90', '90 derniers jours', 'Last 90 days']]
 /** Un titre courant suit la langue du CV. Le texte du candidat, lui, n'est pas traduit. */
 const titled = (s: Section, l: Lang): Section => { const t = TITLES.find(([r]) => r.test(s.title.trim())); return t ? { ...s, title: both(l, t[1], t[2]) } : s }
+/** Change la langue d'un CV. Ce qui vient du profil est réécrit ; le texte du candidat reste, seuls ses titres courants suivent. */
+export const inLanguage = (cv: Cv, p: Profile, l: Lang): Cv => (cv.auto?.length || cv.sections.some(s => s.from) ? makeCv(p, l, cv) : { ...cv, lang: l, sections: cv.sections.map(s => titled(s, l)) })
 export function makeCv(p: Profile, l: Lang, old: Cv | null = null): Cv {
   const auto = fromProfile(p, l), kept = (old?.sections ?? []).map(s => titled(s, l)).filter(s => { const t = topic(s); return !t || !auto[t] }), exp = kept.filter(s => EXP.test(s.title)), edu = kept.filter(s => EDU.test(s.title) && !EXP.test(s.title)), rest = kept.filter(s => !exp.includes(s) && !edu.includes(s)), blank = (title: string): Section => ({ title, body: '' })
   const { hours, licences, types, medical, languages, available } = auto

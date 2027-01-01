@@ -49,7 +49,7 @@ export async function DossierHead({ at }: { at: 'pieces' | 'profil' | 'cv' | 'le
   const text = {
     pieces: [t('Tes pièces', 'Your documents'), t('Dépose tout d’un coup. Chaque pièce est lue, reconnue et rangée à sa place.', 'Drop everything at once. Each document is read, recognised and put in its place.')],
     profil: [t('Ton profil', 'Your profile'), t('Il sert à trouver les offres où tu es éligible et à remplir les formulaires.', 'It finds the jobs you qualify for and fills in the forms.')],
-    cv: [t('Ton CV', 'Your resume'), t('Ta version générale. Tu pourras ensuite l’adapter à chaque compagnie.', 'Your general version. You can then tailor it to each airline.')],
+    cv: [t('Ton CV', 'Your resume'), t('Un seul CV générique, modifiable ici. Ensuite, chaque offre peut avoir sa propre version.', 'One general resume, edited here. Each job can then have its own version.')],
     lettre: [t('Ta lettre de motivation', 'Your cover letter'), t('Génère-la, écris-la ou dépose la tienne. Elle prend le style que tu veux.', 'Generate it, write it or upload your own. It takes any style you like.')],
   }[at]
   return <><div className="tete"><h1>{text[0]}</h1><p>{text[1]}</p></div><nav className="segments onglets" aria-label={t('Ton dossier', 'Your file')}>{tab('pieces', '/dossier', t('Pièces', 'Documents'))}{tab('profil', '/dossier/profil', t('Profil', 'Profile'))}{tab('cv', '/dossier/cv', t('CV', 'Resume'))}{tab('lettre', '/dossier/lettre', t('Lettre', 'Letter'))}</nav></>

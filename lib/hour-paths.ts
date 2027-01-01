@@ -16,6 +16,11 @@ export function hourLabel(path: string, lang: 'fr' | 'en'): string {
   const [, row, col] = path.split('.') as [string, HourRow, HourCol | undefined], r = HOUR_ROWS[row]
   return r ? `${r.short}${r.short.startsWith('CS') ? (r.jet ? ' jet' : ' turboprop') : ''}${col && col !== 'other' ? `, ${lang === 'fr' ? HOUR_COLS[col].toLowerCase().replace('cdb', 'CDB') : { pic: 'PIC', dual: 'dual', sic: 'SIC', picus: 'PICUS' }[col]}` : ''}` : path
 }
+/** Place d'un nombre dans sa ligne, quelle que soit la façon dont il est écrit. */
+export function findNumber(line: string, n: number): [number, number] | null {
+  const m = line.match(new RegExp(`(?<![\\d])${String(Math.floor(n)).replace(/\B(?=(\d{3})+$)/g, "[\\s\\u00a0\\u202f.,\u2019']?")}(?:[.,:hH’']\\d{1,2}(?!\\d))?(?!\\d)`))
+  return m ? [m.index!, m.index! + m[0].length] : null
+}
 /** Valeur actuelle d'une case. */
 export function hourAt(p: Profile, path: string): number | null { const v = path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], p); return typeof v === 'number' ? v : null }
 /** Écrit ou vide une case, sans laisser de ligne vide derrière. */

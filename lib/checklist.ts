@@ -9,7 +9,7 @@ export type Slot = { kind: DocKind; hint: string; n: number }
 export type Sections = { main: Slot[]; kept: Slot[] }
 
 export const HINT: Record<Known, string> = {
-  cv: 'Le même CV sert partout, et tu peux en mettre un autre pour une offre.', lettre: 'Ton fichier part tel quel. Une lettre en français et une en anglais, si tu peux.', licence: 'Toutes les pages, avec les qualifications.',
+  cv: 'Ton CV générique, sans nom de compagnie. Tu l’adaptes ensuite offre par offre.', lettre: 'Ton fichier part tel quel. Une lettre en français et une en anglais, si tu peux.', licence: 'Toutes les pages, avec les qualifications.',
   medical: 'Recto et verso.', carnet: 'La première page et les deux dernières.', passeport: 'La page avec ta photo.', atpl: 'Le relevé de toutes les épreuves, rattrapages compris.', mcc: 'MCC ou APS MCC.', uprt: 'Le certificat UPRT avancé.',
   ecole: 'Signé par le responsable de formation, en anglais.', anglais: 'Mention FCL.055, TOEIC, TOEFL ou IELTS.', diplome: 'Ton diplôme le plus élevé.', heures: 'Signée par ton employeur ou ton école.', qualification: 'La page de ta licence ou le certificat de l’examinateur.',
   incident: "Délivrée par ton autorité de l'aviation civile.", recommandation: "D'un instructeur ou d'un employeur.", travail: "Si tu vises un pays où il t'en faut un.", casier: 'Un extrait récent.', photo: 'Sur fond neutre.',

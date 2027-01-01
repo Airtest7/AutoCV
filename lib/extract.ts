@@ -95,21 +95,30 @@ function nameFrom(raw: string): Partial<Profile> {
   return first.length ? { firstName: first.map(nice).join(' '), lastName: last.map(w => (w === w.toUpperCase() ? nice(w) : w)).join(' ') } : {}
 }
 
+/** Le nom est écrit en plus gros que le reste, même quand le CV commence par une colonne « Contact ». L'adresse e-mail le confirme. */
+function nameIn(lines: Line[], email?: string): Partial<Profile> | null {
+  const cells = lines.flat().filter(c => (c.p ?? 1) === (lines.flat()[0]?.p ?? 1)), sizes = cells.flatMap(c => c.s ?? []); if (sizes.length < 8) return null
+  const glue = (s: string) => (/^\S(?: \S){2,}(?: {2,}\S(?: \S)+)*$/.test(s) ? s.split(/ {2,}/).map(w => w.replace(/ /g, '')).join(' ') : s), big = Math.max(...sizes), body = [...sizes].sort((a, b) => a - b)[sizes.length >> 1]
+  const top = cells.filter(c => (c.s ?? 0) >= big * .92 && big > body * 1.25).map(c => glue(c.text)), box = plain(email?.split('@')[0] ?? '').replace(/[^a-z]+/g, '')
+  const known = (p: Partial<Profile>) => p.lastName && box.length > 3 && plain(p.lastName).split(/[^a-z]+/).some(w => w.length > 2 && box.includes(w))
+  const all = [...(top.length === 2 || top.length === 3 ? [top.join(' ')] : []), ...top, ...cells.slice(0, 30).map(c => glue(c.text))].map(nameFrom).filter(p => p.lastName)
+  return all.find(known) ?? (top.length ? top.map(nameFrom).find(p => p.lastName) ?? (top.length < 4 && nameFrom(top.join(' ')).lastName ? nameFrom(top.join(' ')) : null) : null)
+}
 /** Lit dans un CV ce qui est écrit noir sur blanc. Ne déduit jamais une réponse négative. */
 export function readCv(raw: string, lines: Line[] = textLines(raw)): Partial<Profile> {
   const t = plain(raw).replace(/[ \t\u00a0\u202f]+/g, ' ')
   const out: Partial<Profile> = {}
   const email = raw.match(/[\w.+-]+@[\w-]+\.[\w.-]+\w/)?.[0]; if (email) out.email = email
   const phone = raw.match(/\+\d[\d ().-]{7,17}\d|\b0\d(?:[ .-]?\d{2}){4}\b/)?.[0]; if (phone) out.phone = phone.trim()
-  Object.assign(out, nameFrom(raw))
+  Object.assign(out, nameIn(lines, email) ?? nameFrom(raw))
   const faa = /\bfaa\b|airline transport pilot|commercial pilot certificate|airmen|\b(?:first|second|third).class medical|\b[as]{1,2}[em][ls]\b/.test(t)
   const authority = AUTHORITY.find(([, r]) => new RegExp(`(?:${r})`).test(t))?.[0] ?? (faa ? 'FAA' : null)
   // « ATPL théorique », « frozen ATPL » et « ATP written » ne sont pas une licence ATPL.
   const atpl = /\batpl\b(?! ?\(?(?:a\))? ?(?:theor|frozen|gele|subject|exam|credit|knowledge))(?<!(?:frozen|theorie|theory|theorique) atpl)|airline transport pilot(?! (?:written|knowledge|theor))|\batp\b(?= ?(?:certificate|multi|mel|amel|,|\n|-|\/|$))/.test(t)
   const type = atpl && !/\bcpl\b|commercial pilot/.test(t) ? 'ATPL' : /\bcpl\b|commercial pilot (?:licen[cs]e|certificate)|commercial pilot,|licence de pilote professionnel/.test(t) ? 'CPL' : /\bmpl\b|multi.?crew pilot licen/.test(t) ? 'MPL' : atpl ? 'ATPL' : null
   if (type && authority) out.licences = [{ type, authority }]
-  if (/\b(me ?\/? ?ir|ir ?\/? ?me|ir ?\/? ?mep?|mep ?\/? ?ir|ir ?\(?me\)?|ir ?\(a\)[ /-]{0,3}me)\b|multi.?engine instrument|instrument.{0,12}multi.?engine|\bamel\b[^\n]{0,40}instrument|instrument (?:rating|airplane)[^\n]{0,40}\bamel\b/.test(t)) out.ir = 'me'
-  else if (/\b(se ?\/? ?ir|ir ?\/? ?sep?|ir ?\(a\)[ /-]{0,3}se)\b|single.?engine instrument/.test(t)) out.ir = 'se'
+  if (/\b(me ?\/? ?ir|ir ?\/? ?me|ir ?\/? ?mep?|mep ?\/? ?ir|ir ?\(?me\)?|ir ?\(a\)[ /-]{0,3}me)\b|multi.?engine instrument|instrument.{0,12}multi.?engine|\bamel\b[^\n]{0,40}instrument|instrument (?:rating|airplane)[^\n]{0,40}\bamel\b|multi.?engine land[^\n]{0,20}instrument|instrument (?:rating|airplane)[^\n]{0,40}multi.?engine land/.test(t)) out.ir = 'me'
+  else if (/\b(se ?\/? ?ir|ir ?\/? ?sep?|ir ?\(a\)[ /-]{0,3}se)\b|single.?engine instrument/.test(t) || (/\binstrument (?:rating|airplane)\b/.test(t) && !/multi.?engine|\bamel\b|\bmep\b/.test(t))) out.ir = 'se'
   if (/atpl ?(\(a\) )?(theor|frozen|gele|subjects|exams)|frozen atpl|atpl gele|theorie atpl|atp (?:written|knowledge)|atp.?ctp/.test(t)) out.atplTheory = true
   if (/\buprt\b/.test(t)) out.uprt = true
   if (/\baps\b/.test(t)) out.mcc = 'aps'; else if (/\bmcc\b|multi.?crew co.?operation/.test(t)) out.mcc = 'mcc'

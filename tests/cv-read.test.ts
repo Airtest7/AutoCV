@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Cv } from '../lib/cv'
 import { cvLanguage, readCvLayout } from '../lib/cv-read'
-import { pdfRead } from '../lib/extract'
+import { pdfRead, readCv } from '../lib/extract'
 import { makeCv } from '../lib/make'
 import { cvPdf } from '../lib/pdf'
 import { MODELS, baseStyle, type Model } from '../lib/style'
@@ -38,4 +38,11 @@ test('un CV créé par le site se relit sans rien perdre, dans ses cinq modèles
     for (const w of ['Instructeur, Aéroclub', 'ATPL intégré, Lyon']) assert.ok(all.includes(w), `${model} : ${w}`)
   }
   assert.equal(cvLanguage('Pilot with 200 hours and the following training'), 'en')
+})
+
+test('le nom est trouvé où qu’il soit écrit sur la page', async () => {
+  const name = async (f: string) => { const r = await pdfRead(readFileSync(`tests/cv/${f}.pdf`)), p = readCv(r.text, r.lines); return `${p.firstName} ${p.lastName}` }
+  assert.deepEqual(await Promise.all(['mot', 'canva', 'us', 'europass'].map(name)), ['Hugo Bernard', 'Léa Petit', 'John Miller', 'Marco Rossi'])
+  const cell = (text: string, s: number, y: number) => [{ x: 10, w: 80, text, s, y }], lines = [cell('C A M I L L E', 24, 800), cell('D U R A N D', 24, 770), cell('Pilote de ligne', 12, 750), ...Array.from({ length: 9 }, (_, i) => cell(`ligne ${i}`, 10, 700 - i * 12))]
+  const p = readCv(lines.flat().map(c => c.text).join('\n'), lines); assert.equal(`${p.firstName} ${p.lastName}`, 'Camille Durand')
 })

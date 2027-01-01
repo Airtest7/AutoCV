@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, useTransition, type ReactNode } from 'react'
-import { acceptProposal, apply, askTailoring, declare, deleteDoc, rejectProposal, dropOperator, track, updateCv, updateLetter, updateMail, updateProfile } from '../app/actions'
+import { acceptProposal, apply, askTailoring, declare, deleteDoc, rejectProposal, dropOperator, suggestFor, track, updateCv, updateLetter, updateMail, updateProfile } from '../app/actions'
 import type { Question } from '../lib/catalog'
 import { emptyCv, type Cv } from '../lib/cv'
 import type { ProposalState } from '../lib/db'
@@ -14,6 +14,7 @@ import type { Mail } from '../lib/mail'
 import { CvEditor } from './CvEditor'
 import { useT } from './Lang'
 import { MailEditor, type Extra, type Line } from './MailEditor'
+import { LetterSuggestion, Suggestions, usePicks } from './Suggestions'
 import { Segments, Sheet, Tile } from './ui'
 import { Upload } from './Upload'
 
@@ -34,42 +35,45 @@ const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').
 const working = (o: OfferView) => o.proposal?.status === 'queued' || o.proposal?.status === 'running'
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-/** Tout ce qui concerne une offre : ce qui part, la proposition de l'IA, les critères. */
-function OfferSheet({ o, base, ai, have, extras, mode, models, onClose }: { models: Record<'fr' | 'en', string>; have: DocKind[]; extras: Extra[]; mode: MailMode; o: OfferView; base: Cv | null; ai: boolean; onClose: () => void }) {
+/** Tout ce qui concerne une offre : ce qui part, les modifications proposées, les critères. */
+function OfferSheet({ o, base, ai, have, extras, mode, models, first, onTab, onClose }: { /** Onglet où le candidat se trouvait : il y reste quand l'offre change. */ first: Tab | null; onTab: (t: Tab) => void; models: Record<'fr' | 'en', string>; have: DocKind[]; extras: Extra[]; mode: MailMode; o: OfferView; base: Cv | null; ai: boolean; onClose: () => void }) {
   const t = useT(), draft = o.proposal?.status === 'ready' ? o.proposal.proposal : null, editable = (o.group === 'pret' || o.group === 'manque') && !working(o)
   const general = models[o.lang].replaceAll('{compagnie}', () => o.airline).replaceAll('{poste}', () => o.role), text = o.letter ?? general
-  const [tab, setTab] = useState<Tab>(draft || working(o) ? 'cv' : o.mail ? 'mail' : 'criteres')
-  const [cv, setCv] = useState<Cv | null>(draft?.cv ?? o.cv), [letter, setLetter] = useState(draft?.letter ?? text), [mail, setMail] = useState(o.mail)
+  const [tab, setTab] = useState<Tab>(draft || working(o) ? 'cv' : first ?? (o.mail ? 'mail' : 'criteres'))
+  const [cv, setCv] = useState<Cv | null>(o.cv), [letter, setLetter] = useState(text), picks = usePicks(draft), [full, setFull] = useState(false), [mail, setMail] = useState(o.mail)
   const [pending, start] = useTransition(), [error, setError] = useState(false)
   const run = (f: () => Promise<unknown>) => start(async () => { try { await f(); setError(false) } catch { setError(true) } })
   const dirty = !draft && ((cv !== null && !same(cv, o.cv)) || letter !== text || !same(mail, o.mail))
   const [typing, setTyping] = useState(o.ownLetter), save = () => run(async () => { if (cv && !same(cv, o.cv)) await updateCv(o.id, cv); if (letter !== text) await updateLetter(o.id, letter); if (mail && !same(mail, o.mail)) await updateMail(o.id, mail) })
   const adapt = ai && base && editable && !draft && o.checks.every(c => c.state === 'ok')
+  // Avec l'IA, la proposition arrive un peu plus tard. Sans elle, le site compare tout de suite l'offre, le profil et le CV.
+  const propose = () => run(async () => { if (adapt) await askTailoring([o.id]); else setFull(!(await suggestFor(o.id))) })
   return (
     <Sheet code={o.code} title={o.airline} subtitle={`${o.title}, ${o.place}`} onClose={onClose} footer={draft
-      ? <><button className="btn" disabled={pending} onClick={() => run(() => rejectProposal(o.id))}>{t('Ignorer', 'Discard')}</button><button className="btn main" disabled={pending || !cv} onClick={() => run(() => acceptProposal(o.id, cv!, letter))}>{t('Utiliser cette version', 'Use this version')}</button></>
-      : editable && tab !== 'criteres' ? <>{adapt && <button className="btn" disabled={pending || dirty} onClick={() => run(() => askTailoring([o.id]))}>{o.cv ? t("Refaire avec l'IA", 'Redo with AI') : t("Adapter avec l'IA", 'Tailor with AI')}</button>}<button className="btn main" disabled={!dirty || pending} onClick={save}>{dirty ? t('Enregistrer', 'Save') : t('À jour', 'Up to date')}</button></> : undefined}>
-      <div><Segments label={t('Contenu', 'Content')} value={tab} options={[...(o.own ? [] : [['criteres', t('L’offre', 'The job')] as [Tab, string]]), ...(o.mail ? [['mail', 'E-mail'] as [Tab, string]] : []), ['cv', t('CV')], ['lettre', t('Lettre', 'Letter')]]} onPick={setTab} /></div>
+      ? <><button className="btn" disabled={pending} onClick={() => run(() => rejectProposal(o.id))}>{t('Ne rien changer', 'Change nothing')}</button><button className="btn main" disabled={pending || !picks.count} onClick={() => run(() => acceptProposal(o.id, picks.cv, picks.letter))}>{picks.count ? t(`Garder ${plural(picks.count, 'modification', 'modifications')}`, `Keep ${plural(picks.count, 'change', 'changes')}`) : t('Garder', 'Keep')}</button></>
+      : editable && tab !== 'criteres' ? <><button className="btn main" disabled={!dirty || pending} onClick={save}>{dirty ? t('Enregistrer', 'Save') : t('À jour', 'Up to date')}</button></> : undefined}>
+      <div><Segments label={t('Contenu', 'Content')} value={tab} options={[...(o.own ? [] : [['criteres', t('L’offre', 'The job')] as [Tab, string]]), ...(o.mail ? [['mail', 'E-mail'] as [Tab, string]] : []), ['cv', t('CV')], ['lettre', t('Lettre', 'Letter')]]} onPick={x => { setTab(x); onTab(x) }} /></div>
       {error && <p className="ko" role="alert">{t("Le changement n'a pas été enregistré. Réessaie.", 'The change was not saved. Try again.')}</p>}
       {working(o) && tab !== 'criteres' && tab !== 'mail' && <p className="note" role="status">{t("L'IA adapte ton CV et ta lettre. Tu peux fermer cette fenêtre, la proposition t'attendra ici.", 'The AI is tailoring your resume and letter. You can close this window, the proposal will wait here.')}</p>}
       {o.proposal?.status === 'error' && tab !== 'criteres' && <p className="note alerte" role="alert">{t(o.proposal.error ?? '')}</p>}
-      {draft && tab !== 'criteres' && <>
-        <div className="note"><b>{t("Proposition de l'IA, à relire", 'AI proposal, to review')}</b><ul>{draft.changes.map(c => <li key={c}>{c}</li>)}</ul><p>{t('Corrige ce que tu veux. Rien ne part sans ton accord.', 'Edit anything you like. Nothing is sent without your approval.')}</p></div>
-        {draft.warnings.map(w => <p className="note alerte" key={w}>{t(w)}</p>)}
-      </>}
+      {full && tab === 'cv' && <p className="note" role="status"><span>{t(`Rien à changer : ton CV dit déjà tout ce que ${o.airline} demande et que tu as.`, `Nothing to change: your resume already says everything ${o.airline} asks for and you have.`)}</span></p>}
       {tab === 'mail' && mail && <>
         <p className="petit gris">{t('Pour', 'To')} <b>{o.email}</b>. {mode === 'draft' ? t('Il arrivera dans tes brouillons avec les pièces cochées. Tu l’envoies toi-même.', 'It lands in your drafts with the ticked documents. You send it yourself.') : t('Les réponses arrivent directement sur ton adresse. Seuls ce texte et les pièces cochées partent.', 'Replies come straight to your address. Only this text and the ticked documents are sent.')}</p>
         <MailEditor mail={mail} lines={o.lines} docs={have} files={extras} asked={o.asked} onChange={setMail} />
         <div className="ligne">{o.ownMail && editable && <button className="lien" disabled={pending} onClick={() => run(async () => { await updateMail(o.id, null); onClose() })}>{t('Revenir au modèle', 'Back to the template')}</button>}{o.own && editable && <button className="lien rouge" disabled={pending} onClick={() => run(async () => { await dropOperator(o.id); onClose() })}>{t('Retirer cet opérateur', 'Remove this operator')}</button>}</div></>}
-      {tab === 'cv' && (cv && !working(o)
-        ? <><CvEditor cv={cv} onChange={setCv} />
-          {!draft && o.cv && <div className="ligne"><a className="btn" href={`/apercu/${o.id}`} target="_blank">{t('Voir le PDF envoyé', 'See the PDF sent')}</a><button className="lien" disabled={pending} onClick={() => run(async () => { await updateCv(o.id, null); setCv(null) })}>{t('Revenir au CV général', 'Back to the general resume')}</button></div>}</>
+      {tab === 'cv' && draft && <Suggestions p={draft} airline={o.airline} picks={picks} />}
+      {tab === 'cv' && !draft && (cv && !working(o)
+        ? <><div className="carte pad pile" style={{ gap: 10 }}><div><b>{t(`Version pour ${o.airline}`, `Version for ${o.airline}`)}</b><p className="petit gris">{t('Elle ne sert qu’à cette offre. Ton CV générique ne change pas.', 'Used for this job only. Your general resume does not change.')}</p></div>
+            {editable && <div className="ligne"><button className="btn" disabled={pending || dirty} onClick={propose}>{t('Me proposer des modifications', 'Suggest changes')}</button>{o.cv && <a className="lien-a" href={`/apercu/${o.id}`} target="_blank">{t('Voir le PDF envoyé', 'See the PDF sent')}</a>}<button className="lien" disabled={pending} onClick={() => run(async () => { if (o.cv) await updateCv(o.id, null); setCv(null) })}>{t('Revenir au CV générique', 'Back to the general resume')}</button></div>}</div>
+          <CvEditor cv={cv} onChange={setCv} /></>
+        : !o.file ? <div className="carte pad pile"><div><b>{t('Commence par ton CV générique', 'Start with your general resume')}</b><p className="petit gris">{t(`Tu pourras ensuite l’adapter à ${o.airline}, ou l’envoyer tel quel.`, `You can then tailor it to ${o.airline}, or send it as is.`)}</p></div><div className="ligne"><Upload kind="cv" label={t('Déposer mon CV', 'Upload my resume')} className="btn main" /><Link className="lien-a" href="/dossier/cv">{t('Le créer ici', 'Build it here')}</Link></div></div>
         : <div className="carte pad pile">
-            <div>{o.file ? <><a href={`/pieces/${o.file.id}`} target="_blank"><b>{o.file.name}</b></a><p className="petit gris">{o.file.own ? t('Fichier choisi pour cette offre', 'File chosen for this job') : t('CV général, envoyé tel quel', 'General resume, sent as is')}</p></> : <b>{t('Aucun CV dans ton dossier', 'No resume in your file')}</b>}</div>
-            {editable && <div className="ligne"><button className="btn" onClick={() => setCv(base ?? emptyCv)}>{t('Modifier pour', 'Edit for')} {o.airline}</button><Upload kind="cv" offerId={o.id} label={t('Envoyer un autre fichier', 'Use another file')} />
-              {o.file?.own && <button className="lien" disabled={pending} onClick={() => run(() => deleteDoc(o.file!.id))}>{t('Revenir au CV général', 'Back to the general resume')}</button>}</div>}
+            <div><a href={`/pieces/${o.file.id}`} target="_blank"><b>{o.file.name}</b></a><p className="petit gris">{o.file.own ? t('Fichier choisi pour cette offre', 'File chosen for this job') : t('Ton CV générique, envoyé tel quel', 'Your general resume, sent as is')}</p></div>
+            {editable && <div className="ligne">{base && !o.file.own && <><button className="btn main" disabled={pending || working(o)} onClick={propose}>{t('Me proposer des modifications', 'Suggest changes')}</button><button className="btn" onClick={() => setCv(base ?? emptyCv)}>{t('Modifier moi-même', 'Edit it myself')}</button></>}<Upload kind="cv" offerId={o.id} label={t('Envoyer un autre fichier', 'Use another file')} />
+              {o.file?.own && <button className="lien" disabled={pending} onClick={() => run(() => deleteDoc(o.file!.id))}>{t('Revenir au CV générique', 'Back to the general resume')}</button>}</div>}
           </div>)}
-      {tab === 'lettre' && (o.letterFile && !draft && !typing
+      {tab === 'lettre' && draft?.letter && <LetterSuggestion p={draft.letter} picks={picks} airline={o.airline} />}
+      {tab === 'lettre' && !draft?.letter && (o.letterFile && !draft && !typing
         ? <div className="carte pad pile"><div><a href={`/pieces/${o.letterFile.id}`} target="_blank"><b>{o.letterFile.name}</b></a><p className="petit gris">{o.letterFile.own ? t('Fichier choisi pour cette offre, envoyé tel quel', 'File chosen for this job, sent as is') : t('Ta lettre générale, envoyée telle quelle', 'Your general letter, sent as is')}</p></div>
             {editable && <div className="ligne"><Upload kind="lettre" offerId={o.id} label={t('Une autre pour', 'Another one for') + ` ${o.airline}`} /><button className="lien" onClick={() => setTyping(true)}>{t("L'écrire ici", 'Write it here')}</button>{o.letterFile.own && <button className="lien" disabled={pending} onClick={() => run(async () => { await deleteDoc(o.letterFile!.id); onClose() })}>{t('Revenir à la lettre générale', 'Back to the general letter')}</button>}</div>}</div>
         : <>{editable && !draft && <div className="ligne" style={{ justifyContent: 'space-between' }}><p className="petit gris" style={{ flex: '1 1 260px' }}>{o.letterFile ? t('Dès que tu enregistres ce texte, il remplace ton fichier pour cette offre.', 'Once saved, this text replaces your file for this job.') : o.lang === 'fr' ? t('Lettre en français, mise en page par le site.', 'Letter in French, laid out by the site.') : t('Lettre en anglais, mise en page par le site.', 'Letter in English, laid out by the site.')}</p><Upload kind="lettre" offerId={o.id} label={t('Déposer un fichier', 'Upload a file')} /></div>}
@@ -88,7 +92,7 @@ function OfferSheet({ o, base, ai, have, extras, mode, models, onClose }: { mode
 function Row({ o, picked, onPick, onOpen, bare, noCv }: { /** Sans dossier, la liste ne montre que les offres. */ bare?: boolean; /** Le CV se demande une fois en haut, pas à chaque ligne. */ noCv?: boolean; o: OfferView; picked?: boolean; onPick?: () => void; onOpen: () => void }) {
   const t = useT(), [pending, start] = useTransition(), [error, setError] = useState(false)
   const unknown = o.checks.filter(c => c.state === 'unknown').map(c => c.label), more = unknown.length - 3
-  const [cls, state] = working(o) ? ['actif', t("L'IA écrit…", 'AI writing…')] : o.proposal?.status === 'ready' ? ['attente', t('Proposition de l’IA à relire', 'AI proposal to review')] : o.proposal?.status === 'error' ? ['ko', t('Adaptation échouée', 'Tailoring failed')]
+  const [cls, state] = working(o) ? ['actif', t("L'IA écrit…", 'AI writing…')] : o.proposal?.status === 'ready' ? ['attente', t('Modifications à relire', 'Changes to review')] : o.proposal?.status === 'error' ? ['ko', t('Adaptation échouée', 'Tailoring failed')]
     : o.group === 'pret' && (o.cv || o.ownLetter || o.file?.own || o.letterFile?.own || o.ownMail) ? ['ok', t('Version adaptée', 'Tailored version')] : ['', '']
   const lacks = [...o.lacks, ...(o.group === 'proche' || o.group === 'non' ? o.missing.map(k => t(DOC_KINDS[k])) : [])]
   return (
@@ -133,7 +137,7 @@ export function Offers({ offers, base, ai, have, test, mode, extras, models, ask
   // Le tri s'applique aussi à l'envoi : une offre masquée ne part jamais.
   const seen = offers.filter(o => (!place || o.region === place) && (!role || seats.includes(o.seat)) && (!w || plain(`${o.airline} ${o.title} ${o.place} ${o.countryName}`).includes(w))), by = (g: OfferView['group']) => seen.filter(o => o.group === g)
   const noCv = !have.includes('cv'), count = offers.filter(o => !o.own && o.group !== 'fermee').length, ready = by('pret'), tracked = ready.filter(o => !o.own && !o.open), opens = ready.filter(o => o.open), own = ready.filter(o => o.own), missing = by('manque'), vague = by('verifier'), near = by('proche'), no = by('non'), closed = by('fermee'), sent = by('envoyee')
-  const [flips, setFlips] = useState<string[]>([]), [mandate, setMandate] = useState(false), [sending, setSending] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(''), [open, setOpen] = useState<string | null>(null)
+  const [flips, setFlips] = useState<string[]>([]), [mandate, setMandate] = useState(false), [sending, setSending] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(''), [open, setOpen] = useState<string | null>(null), [last, setLast] = useState<Tab | null>(null)
   // Cochées d'office, sauf un e-mail qui partirait pour de vrai et une compagnie qui n'annonce aucun critère.
   const first = (o: OfferView) => !o.open && !(mode === 'send' && o.email), on = (o: OfferView) => first(o) !== flips.includes(o.id), set = (l: OfferView[], v: boolean) => setFlips(x => [...x.filter(i => !l.some(o => o.id === i)), ...l.filter(o => first(o) !== v).map(o => o.id)])
   const picked = ready.filter(on), letters = mode === 'test' ? 0 : picked.filter(o => o.email).length, alone = mode === 'draft' && letters === picked.length, fresh = picked.filter(o => !o.cv && !o.proposal), unread = picked.filter(o => o.proposal?.status === 'ready').length, busy = offers.some(working), shown = offers.find(o => o.id === open)
@@ -168,14 +172,14 @@ export function Offers({ offers, base, ai, have, test, mode, extras, models, ask
       {sent.length > 0 && <p className="groupe">{t(`${plural(sent.length, 'offre', 'offres')} déjà dans ton suivi.`, `${plural(sent.length, 'job', 'jobs')} already in your tracking.`)} <Link href="/candidatures">{t('Voir tes candidatures', 'See your applications')}</Link></p>}
       {closed.length > 0 && <details className="groupe"><summary>{t('Offres fermées', 'Closed jobs')} ({closed.length})</summary><More items={closed} render={row} /></details>}
       {no.length > 0 && <details className="groupe" open={!!(w || place) || undefined}><summary>{t('Pas encore pour toi', 'Not for you yet')} ({no.length})</summary><More items={no} render={row} /></details>}
-      {shown && <OfferSheet extras={extras} models={models} mode={mode} key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}-${shown.ownMail}-${shown.letterFile?.id}`} have={have} o={shown} base={base} ai={ai} onClose={() => setOpen(null)} />}
+      {shown && <OfferSheet extras={extras} models={models} mode={mode} key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}-${shown.ownMail}-${shown.letterFile?.id}`} have={have} o={shown} base={base} ai={ai} first={last} onTab={setLast} onClose={() => { setOpen(null); setLast(null) }} />}
       {ready.length > 0 && <div className="action"><span className="petit">{picked.length ? t(`${plural(picked.length, 'offre cochée', 'offres cochées')} sur ${ready.length}`, `${picked.length} of ${ready.length} ticked`) : t('Coche les offres qui t’intéressent', 'Tick the jobs you want')}</span><button className="btn main grand" disabled={!picked.length} onClick={() => setSending(true)}>{t('Postuler', 'Apply')}</button></div>}
       {sending && picked.length > 0 && <Sheet title={mode === 'draft' ? t(`Préparer ${plural(picked.length, 'candidature', 'candidatures')}`, `Prepare ${plural(picked.length, 'application', 'applications')}`) : t(`Envoyer ${plural(picked.length, 'candidature', 'candidatures')}`, `Send ${plural(picked.length, 'application', 'applications')}`)} subtitle={mode === 'test' ? t('Mode test : aucune compagnie ne reçoit ton dossier.', 'Test mode: no airline receives your file.') : mode === 'draft' && letters ? t('Les e-mails arrivent dans tes brouillons. Rien ne part sans toi.', 'The e-mails land in your drafts. Nothing goes out without you.') : undefined} onClose={() => setSending(false)}
         footer={<button className="btn main grand" disabled={(!mandate && !alone) || pending} onClick={() => start(async () => {
           try { setError(t((await apply(picked.map(o => o.id), true, mode)) ?? '')) } catch (e) { if (String((e as { digest?: string }).digest).startsWith('NEXT_')) throw e; setError(t("L'envoi n'a pas démarré. Réessaie.", 'Sending did not start. Try again.')) }
         })}>{alone ? t('Mettre dans mes brouillons', 'Put them in my drafts') : mode === 'draft' ? t('Préparer', 'Prepare') : t('Envoyer', 'Send')}</button>}>
         <ul className="liste">{picked.slice(0, 200).map(o => <li className="rang" style={{ minHeight: 56, gridTemplateColumns: 'auto minmax(0, 1fr)' }} key={o.id}><Tile code={o.code} /><div className="titre"><b>{o.title}</b><span className="petit gris">{o.airline}{o.email && ` · ${o.email}`}</span></div></li>)}</ul>
-        {unread > 0 && <p className="note alerte"><span>{t(`${plural(unread, 'proposition de l’IA n’est pas relue', 'propositions de l’IA ne sont pas relues')} : sans ton accord, la version actuelle partira.`, `${plural(unread, 'AI proposal is', 'AI proposals are')} not reviewed: without your approval, the current version is sent.`)}</span></p>}
+        {unread > 0 && <p className="note alerte"><span>{t(`${plural(unread, 'offre a des modifications que tu n’as pas relues', 'offres ont des modifications que tu n’as pas relues')} : sans ton accord, la version actuelle partira.`, `${plural(unread, 'job has', 'jobs have')} changes you have not reviewed: without your approval, the current version is sent.`)}</span></p>}
         {mode === 'test' && picked.some(o => o.email) && <p className="note"><span><Link href="/offres/boite">{t('Relie ta boîte', 'Link your mailbox')}</Link> {t('et ces e-mails t’attendront dans tes brouillons, prêts à envoyer.', 'and these e-mails will wait in your drafts, ready to send.')}</span></p>}
         {mode === 'send' && letters > 0 && <p className="note alerte"><b>{t(`${plural(letters, 'e-mail partira vraiment', 'e-mails partiront vraiment')}.`, `${plural(letters, 'e-mail', 'e-mails')} will really be sent.`)}</b></p>}
         {!alone && <label className="carte reglage" style={{ justifyContent: 'flex-start', gap: 14, cursor: 'pointer', paddingBlock: 14 }}><input type="checkbox" checked={mandate} onChange={e => setMandate(e.target.checked)} /><span>{t("J'autorise les agents à créer les comptes à mon nom, accepter les conditions des sites et envoyer mes e-mails et mes pièces. Mon dossier est exact.", 'I allow the agents to create accounts in my name, accept site terms and send my e-mails and documents. My file is accurate.')}</span></label>}

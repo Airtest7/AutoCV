@@ -38,7 +38,7 @@ const LABELS: [RegExp, Tags, 'MAJ'?][] = ([
   ['multi.?(?:crew|pilots?|pilotes?|equipages?)(?: time| hours| operations?| experience)?|(?:en )?equipages? ?(?:multiples?|a deux)|mp[ao]s?|two.?(?:crew|pilot)|crew time', tag({ cond: 'multiCrew' })],
   ['(?:(?:in |over |sur |les |the )*(?:last|past|previous|dernier(?:e|es|s)?) )?(?:12|twelve|douze) ?(?:last |derniers? )?(?:months?|mois|m\\b)(?: derniers)?', tag({ cond: 'recent12' })], ['(?:(?:in |over |sur |les |the )*(?:last|past|previous|dernier(?:s|es)?) )?(?:90|3) ?(?:last |derniers? )?(?:days?|jours?|j\\b|months|mois)(?: derniers)?', tag({ cond: 'recent90' })],
   ['jour(?= ?[:/])|day(?: ?time)?(?= ?[:/])', tag({ cond: 'none' })], ['(?:single|mono).?pilot(?:e|es|s)?|sp[ao]s?\\b|(?:(?:in |over |sur |les |the )*(?:last|past|previous|dernier(?:e|es|s)?) )\\d{1,2} (?:days?|months?|years?|jours?|mois|ans|annees)|\\d{1,2} derniers? (?:jours?|mois|annees)', tag({ cond: 'none' })], ['mcc|joc|jet orientation|aps', tag({ cond: 'course' })],
-  ['(?:flight |full flight )?simulat(?:or|ors|eurs?|ion)(?: time| hours)?|fstds?|fnpt(?: ?-?[i1l|]{1,2}\\b)?|ffs|ftd|[ab]{1,2}atd|synthetic(?: time| training)?', tag({ cond: 'sim' })],
+  ['(?:flight |full flight )?simulat(?:or|ors|eurs?|ion)(?: time| hours)?|fstds?|fnpt(?: ?-?[i1l|]{1,2}\\b)?|ffs|ftd|[ab]{1,2}atd|synthetic(?: time| training)?|link trainer', tag({ cond: 'sim' })],
   ['sep(?: ?\\(?(?:land|sea|terre|mer|l|s)\\)?)?(?! ?(?:19|20)\\d\\d)', tag({ row: 'sep' }), 'MAJ'], ['mep(?: ?\\(?(?:land|sea|terre|mer|l|s)\\)?)?', tag({ row: 'mep' })], ['set(?: ?\\(?(?:land|sea|l|s)\\)?)?', tag({ row: 'set' }), 'MAJ'], ['met', tag({ eng: 'me', pw: 'turbine' }), 'MAJ'],
   ['(?:airplane |aeroplane )?(?:single|mono).?(?:engines?|moteurs?|motor[ei]?s?)(?: (?:land|sea|terre|mer))?|ase[ls]', tag({ eng: 'se' })], ['se[ls]?', tag({ eng: 'se' }), 'MAJ'],
   ['(?:airplane |aeroplane )?(?:multi|twin|bi|pluri|mehr).?(?:engines?|moteurs?|motor(?:[ei]s?|ig)?)(?: (?:land|sea|terre|mer))?|ame[ls]', tag({ eng: 'me' })], ['me[ls]?', tag({ eng: 'me' }), 'MAJ'],
@@ -263,9 +263,29 @@ function collect(lines: Line[]): { facts: Fact[]; rated: Aircraft[]; lost: Lost[
     return true
   })
   for (const line of all) { const text = line.map(i => i.c.text).join(' ').toLowerCase(); if (/type.?rat|qualifications? de type|\bq\.?t\.?\b|\brated\b|\btype\b.*\brating/.test(text) && !/non.?type.?rated|sans qualification/.test(text)) rated.push(...line.flatMap(i => i.p.toks.flatMap(x => (x.k === 'tag' && x.tags.ac ? [x.tags.ac] : [])))) }
-  return { facts, rated, lost: orphans }
+  return { facts: facts.filter(f => !notFlown(f.line ?? '', f.n)), rated, lost: orphans.filter(o => !notFlown(o.line, o.n) && aboutFlying(all.map(l => l.map(i => i.c.text).join(' ')), o.at, o.line)) }
 }
 
+const bare = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const FLYING = /\bvols?\b|flight|flown|\bfly|pilot|instruct|largu|largage|aero(?!port)|avion|aircraft|\bcdb\b|\bpic\b|\bsic\b|capt|officer|\bhdv\b|simul|fnpt|\bffs\b|\b(?:cpl|ppl|atpl?|mep|sep|ifr|ir)\b/
+/** Une heure de travail, de cours en salle ou de premiers secours n'est pas une heure de vol. */
+function notFlown(line: string, n: number): boolean {
+  const t = bare(line), all = t.split(/[,;|•]|\s[-–]\s/), at = all.findIndex(c => new RegExp(`(?<!\\d)${String(n).split('.')[0]}(?!\\d)`).test(c.replace(/(\d)[ .,\u00a0\u202f](?=\d{3})/g, '$1'))), one = all[Math.max(at, 0)] ?? t
+  if (/(?:par|per|a|each|chaque|\/) ?(?:sem\b|semaine|week|mois|month|jour|day)|hebdo|weekly|\b24 ?h?\w* ?\/ ?(?:24|7)/.test(one)) return true
+  if (/theori|theory|ground (?:school|instruct|training|lesson)|(?:instruction|cours|formation) au sol|en salle|classroom|e-?learning/.test(one) && !/flight (?:time|hours)|heures? de vol|\bhdv\b/.test(one)) return true
+  if (n <= 12 && /\buprt\b|upset/.test(t)) return true
+  return /secours|first aid|\bpsc ?1\b|\bsst\b|formation continue|benevol|volunteer|service client|customer service|\b(?:travail|equipe|garde|poste) de nuit|night shift|\bstage en\b|internship/.test(t) && !FLYING.test(t)
+}
+/** Un nombre sans nom n'est demandé que s'il parle de vol : par sa ligne, ou par le titre au-dessus. */
+function aboutFlying(all: string[], at: number, line: string): boolean {
+  if (FLYING.test(bare(line))) return true
+  for (let k = at - 1; k >= 0; k--) {
+    const t = bare(all[k]).trim(); if (/\d/.test(t) || t.length > 45) continue
+    if (/heure|hours|flight|\bvol\b|log ?book|carnet|total time|aeronaut|\bhdv\b/.test(t)) return true
+    if (/^(?:\W*)(?:experiences?|emplois?|parcours|work|employment|professional|formations?|education|training|diplom|etudes|loisirs|centres? d.interet|hobb|interests?|benevolat|volunteer|competences?|skills)/.test(t)) return false
+  }
+  return true
+}
 const r2 = (n: number) => Math.round(n * 100) / 100
 const rowOf = (t: Tags): HourRow | undefined => t.row ?? t.ac?.row ?? (t.pw === 'piston' ? (t.eng === 'se' ? 'sep' : t.eng === 'me' ? 'mep' : undefined) : t.eng === 'se' && (t.pw === 'turbine' || t.pw === 'tp') ? 'set' : t.pw === 'jet' && t.cs ? `jet${t.cs}` : t.pw === 'tp' && t.cs ? `tp${t.cs}` : undefined)
 type Found = Pick<Partial<Profile>, 'totalHours' | 'picHours' | 'hours' | 'extras' | 'totals' | 'types'>
@@ -289,6 +309,8 @@ export function readHoursOf(lines: Line[]): { found: Found; notes: HourNote[] } 
     const { t, n } = f, row = rowOf(t), cls = !!(t.row || t.eng || t.pw || t.cs || t.ac)
     // Un atterrissage, une heure de planeur ou d'hélicoptère ne sont pas des heures d'avion. « MCC sur A320 : 40 h » parle d'un stage.
     if (t.off || t.cond === 'course' || t.cond === 'none') continue
+    // « MCC A320, 24 h » est un stage. « Qualification A320, 48 h » a pu être faite au simulateur : le candidat le dit.
+    if (t.ac?.typed && !t.cond && !t.fn && n <= 80) { const l = bare(f.line ?? ''); if (/\bmcc\b|\bjoc\b|\baps\b|jet orientation|multi.?crew co/.test(l)) continue; if (/type.?rating|qualification|\bq\.?t\b|\b(?:course|formation|stage)\b/.test(l)) { note(f, null, 'vague'); continue } }
     if (t.cond === 'sim') { if (t.air || (t.total && /\+|\bet\b|\band\b|&/.test(f.line ?? ''))) note(f, null, 'vague'); else top(extras, 'sim', f, 'extras.sim'); continue }
     if (t.cond) {
       // « CDB de nuit » n'est ni le total de nuit, ni le total CDB. Les 12 derniers mois sur un type non plus.

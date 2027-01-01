@@ -11,7 +11,7 @@ import type { Mail } from './mail'
 import { offerById } from './offers'
 import type { HourNote } from './hours'
 import { sift } from './posting'
-import type { Proposal } from './tailor'
+import type { Proposal } from './edits'
 import { providerOf, SERVERS } from './providers'
 import { normalizeProfile } from './profile'
 import { cleanStyle, type Style } from './style'
@@ -247,12 +247,18 @@ export const dropOfferFile = (userId: string, offerId: string, kind: 'cv' | 'let
 // Propositions de l'IA : rien ne part tant que le candidat ne les a pas validées.
 export type ProposalState = { status: 'queued' | 'running' | 'ready' | 'error'; proposal: Proposal | null; error: string | null }
 export const getProposals = (userId: string): Record<string, ProposalState> =>
-  Object.fromEntries((db().prepare('SELECT * FROM proposals WHERE user_id = ?').all(userId) as Row[]).map(r => [r.offer_id, { status: r.status, proposal: r.body ? JSON.parse(r.body) : null, error: r.error }]))
-export const requestProposal = (userId: string, offerId: string) => { db().prepare("INSERT INTO proposals (user_id, offer_id, status) VALUES (?,?,'queued') ON CONFLICT DO UPDATE SET status = 'queued', body = NULL, error = NULL WHERE status IN ('ready','error')").run(userId, offerId) }
+  Object.fromEntries((db().prepare('SELECT * FROM proposals WHERE user_id = ?').all(userId) as Row[]).flatMap(r => {
+    // Une proposition d'une version précédente n'a pas la même forme : elle est à redemander.
+    const proposal = r.status === 'ready' && r.body ? JSON.parse(r.body) : null; return r.status === 'ready' && !proposal?.edits ? [] : [[r.offer_id, { status: r.status, proposal, error: r.error }]]
+  }))
+/** lang : langue des explications. Elle attend dans « body » que l'agent écrive la proposition. */
+export const requestProposal = (userId: string, offerId: string, lang: 'fr' | 'en' = 'fr') => { db().prepare("INSERT INTO proposals (user_id, offer_id, status, body) VALUES (?,?,'queued',?) ON CONFLICT DO UPDATE SET status = 'queued', body = excluded.body, error = NULL WHERE status IN ('ready','error')").run(userId, offerId, JSON.stringify({ lang })) }
+/** Proposition faite par le site, prête tout de suite. */
+export const saveProposal = (userId: string, offerId: string, p: Proposal) => { db().prepare("INSERT INTO proposals (user_id, offer_id, status, body) VALUES (?,?,'ready',?) ON CONFLICT DO UPDATE SET status = 'ready', body = excluded.body, error = NULL").run(userId, offerId, JSON.stringify(p)) }
 export const dropProposal = (userId: string, offerId: string) => { db().prepare('DELETE FROM proposals WHERE user_id = ? AND offer_id = ?').run(userId, offerId) }
 export function claimProposal() {
-  const r = db().prepare("UPDATE proposals SET status = 'running' WHERE rowid = (SELECT rowid FROM proposals WHERE status = 'queued' ORDER BY rowid LIMIT 1) RETURNING user_id, offer_id").get() as Row | undefined
-  return r ? { userId: r.user_id as string, offerId: r.offer_id as string } : null
+  const r = db().prepare("UPDATE proposals SET status = 'running' WHERE rowid = (SELECT rowid FROM proposals WHERE status = 'queued' ORDER BY rowid LIMIT 1) RETURNING user_id, offer_id, body").get() as Row | undefined
+  return r ? { userId: r.user_id as string, offerId: r.offer_id as string, lang: ((r.body ? JSON.parse(r.body).lang : null) ?? 'fr') as 'fr' | 'en' } : null
 }
 export const finishProposal = (userId: string, offerId: string, p: Proposal | null, error: string | null) => { db().prepare("UPDATE proposals SET status = ?, body = ?, error = ? WHERE user_id = ? AND offer_id = ? AND status = 'running'").run(p ? 'ready' : 'error', p && JSON.stringify(p), error, userId, offerId) }
 

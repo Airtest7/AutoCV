@@ -5,10 +5,10 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { NAME } from '../lib/brand'
-import { cleanCv, parseCv, type Cv } from '../lib/cv'
+import { cleanCv, type Cv } from '../lib/cv'
 import { renderCv } from '../lib/render'
 import { cleanStyle, type Style } from '../lib/style'
-import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocInfo, setDocKind, setDocLabel, finishRead, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
+import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocInfo, setDocKind, setDocLabel, finishRead, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
 import { isHourPath, placeNote } from '../lib/hour-paths'
 import { companyKey } from '../lib/contacts'
@@ -21,6 +21,11 @@ import { learn, letterLanguage, newCv, rejoin } from '../lib/intake'
 import { LEARNED } from '../lib/read'
 import { groupPages, recognize } from '../lib/recognize'
 import { iso, pdfPages, sniff } from '../lib/extract'
+import { catalog } from '../lib/catalog'
+import { generalCv } from '../lib/general-cv'
+import { getLang, getT } from '../lib/lang'
+import { live } from '../lib/make'
+import { suggest } from '../lib/suggest'
 import { aiReady } from '../lib/tailor'
 import { DOC_KINDS, emptyProfile, STAGES, type DocKind, type MailMode, type Profile, type Stage, type Track } from '../lib/types'
 
@@ -208,19 +213,26 @@ export async function useOwnCv() { const u = await requireUser(); for (const d o
 /** Style de la lettre. Sans style propre, elle prend celui du CV. */
 export async function designLetter(style: Style | null) { const u = await requireUser(); saveDesign(u.id, 'lettre', style && cleanStyle(style)); revalidatePath('/', 'layout') }
 
-/** Demande une version adaptée. Seules les offres où le candidat est éligible sont concernées. */
+/** Demande à l'IA des modifications pour ces offres. Seules celles où le candidat est éligible sont concernées. */
 export async function askTailoring(offerIds: string[]) {
-  const u = await requireUser(), profile = getProfile(u.id)
+  const u = await requireUser(), profile = getProfile(u.id), lang = await getLang()
   if (!aiReady() || !getCvs(u.id)['']) return
-  for (const id of offerIds) { const o = offerFor(u.id, id); if (o && evaluate(o, profile).state === 'eligible') requestProposal(u.id, id) }
+  for (const id of offerIds) { const o = offerFor(u.id, id); if (o && evaluate(o, profile).state === 'eligible') requestProposal(u.id, id, lang) }
   revalidatePath('/', 'layout')
 }
-/** Le candidat valide la proposition, après l'avoir corrigée s'il le veut. */
-export async function acceptProposal(offerId: string, cv: Cv, letter: string) {
+/** Modifications proposées par le site, sans IA. Renvoie faux si le CV dit déjà tout ce que l'offre demande. */
+export async function suggestFor(offerId: string): Promise<boolean> {
+  const u = await requireUser(), offer = offerFor(u.id, offerId), cvs = getCvs(u.id), base = cvs[offerId] ?? await generalCv(u.id), p = getProfile(u.id); if (!offer || !base) return false
+  const found = suggest(offer, p, live(base, p), [...new Set(catalog().map(o => o.airline))], await getT()); if (!found.edits.length && !found.note) return false
+  saveProposal(u.id, offerId, found); revalidatePath('/', 'layout'); return true
+}
+/** Le candidat garde les modifications qu'il a prises. Ce qu'il a refusé ne change rien : sans CV ou sans lettre, sa version actuelle reste. */
+export async function acceptProposal(offerId: string, cv: Cv | null, letter: string | null) {
   const u = await requireUser()
   if (getProposals(u.id)[offerId]?.status !== 'ready') return
-  dropOfferFile(u.id, offerId, 'cv'); dropOfferFile(u.id, offerId, 'lettre')
-  saveCv(u.id, offerId, cleanCv(cv)); saveLetter(u.id, offerId, letter.slice(0, 20000)); dropProposal(u.id, offerId)
+  if (cv) { dropOfferFile(u.id, offerId, 'cv'); saveCv(u.id, offerId, cleanCv(cv)) }
+  if (letter !== null) { dropOfferFile(u.id, offerId, 'lettre'); saveLetter(u.id, offerId, letter.slice(0, 20000)) }
+  dropProposal(u.id, offerId)
   revalidatePath('/', 'layout')
 }
 export async function rejectProposal(offerId: string) { const u = await requireUser(); dropProposal(u.id, offerId); revalidatePath('/', 'layout') }

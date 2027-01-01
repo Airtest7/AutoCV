@@ -106,3 +106,9 @@ test('dans le doute, le nombre est montré au candidat au lieu d’être rangé 
   assert.deepEqual(ask('Total 205 h\nPIC 750 h'), [[750, null, 'trop']]); assert.equal(readHours('Total 205 h\nPIC 750 h').picHours, undefined); assert.deepEqual(ask('PIC 70 h\nPIC 102 h'), [[102, 'picHours', 'deux']])
   assert.deepEqual(readHoursOf(textLines('Total : 205 h\nCDB : 75 h')).notes, [{ line: 'CDB : 75 h', n: 75, path: 'picHours' }, { line: 'Total : 205 h', n: 205, path: 'totalHours' }])
 })
+test('une heure de bureau, de cours ou de stage MCC n’est ni comptée ni demandée', () => {
+  const all = (s: string) => readHoursOf(textLines(`Hugo Bernard\n${s}`)).notes.map(x => [x.n, x.path])
+  for (const s of ['Agent de piste, 35 h par semaine, 2023 à 2024', 'Serveur 39h/semaine', 'Part-time, 20 hours per week', 'Formation théorique ATPL 750 h', 'ATPL ground school: 650 hours', 'Instruction au sol 120 h', 'Ground instruction given 200 hours', 'PSC1 (7h)', 'Service client 24h/24', 'Travail de nuit, 200 h', 'MCC A320, 24 h, 2025', 'MCC course on B737, 20 hours', 'Advanced UPRT 3h Extra 300', 'Expérience professionnelle\nAccueil du public, 70 h']) assert.deepEqual(all(s), [], s)
+  assert.deepEqual(all('QT A320 (48 h)'), [[48, null]]); assert.deepEqual(all('A320 type rating, 1200 h'), [[1200, 'types']]); assert.deepEqual(all('Link trainer 15 h'), [[15, 'extras.sim']])
+  assert.deepEqual(all('Heures de vol\nSaison 2024, 70 h'), [[70, null]]); assert.deepEqual(all('CPL IR/ME, ATPL théorique, 205 h de vol'), [[205, 'totalHours']])
+})

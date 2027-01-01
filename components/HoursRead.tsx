@@ -1,7 +1,7 @@
 'use client'
 import { useState, useTransition } from 'react'
 import { sortHour } from '../app/actions'
-import { HOUR_PATHS, hourAt, hourLabel, isHourPath, openNotes } from '../lib/hour-paths'
+import { findNumber, HOUR_PATHS, hourAt, hourLabel, isHourPath, openNotes } from '../lib/hour-paths'
 import type { HourNote } from '../lib/hours'
 import type { Profile } from '../lib/types'
 import { useT } from './Lang'
@@ -12,12 +12,12 @@ export function HoursRead({ docs, profile }: { docs: ReadNotes[]; profile: Profi
   const t = useT(), [pending, start] = useTransition(), [error, setError] = useState(false)
   const set = (id: string, i: number, to: string) => start(async () => { try { await sortHour(id, i, to); setError(false) } catch { setError(true) } })
   const Pick = ({ d, i, note, ask }: { d: ReadNotes; i: number; note: HourNote; ask?: boolean }) => (
-    <select className={ask ? 'a-dire' : undefined} disabled={pending} aria-label={`${t('À quoi correspondent', 'What are')} ${t.n(note.n)} h${t('', '')}, ${note.line}`} value={note.path && isHourPath(note.path) ? note.path : note.ok ? 'rien' : ''} onChange={e => set(d.id, i, e.target.value)}>
+    <select className={ask ? 'a-dire' : undefined} disabled={pending} aria-label={`${t('À quoi correspondent', 'What are')} ${t.n(note.n)} h, ${note.line}`} value={note.path && isHourPath(note.path) ? note.path : note.ok ? 'rien' : ''} onChange={e => set(d.id, i, e.target.value)}>
       {!note.ok && !note.path && <option value="" disabled>{t('C’est quoi ?', 'What is it?')}</option>}
       {HOUR_PATHS.map(([g, list]) => <optgroup key={g[0]} label={t(...g)}>{list.map(([p, l, e]) => <option key={p} value={p}>{t(l, e)}</option>)}</optgroup>)}
       <option value="rien">{t('Ne pas compter', 'Do not count')}</option>
     </select>)
-  const Said = ({ line, n }: { line: string; n: number }) => { const at = line.search(new RegExp(String(Math.floor(n)).replace(/\B(?=(\d{3})+$)/g, '[\\s\\u00a0\\u202f.,\u2019\']?'))); const len = at < 0 ? 0 : line.slice(at).match(/^[\d\s\u00a0\u202f.,:'’]*\d/)?.[0].length ?? 0; return <q className="dit">{at < 0 ? line : <>{line.slice(0, at)}<mark>{line.slice(at, at + len)}</mark>{line.slice(at + len)}</>}</q> }
+  const Said = ({ line, n }: { line: string; n: number }) => { const at = findNumber(line, n); return <q className="dit">{at ? <>{line.slice(0, at[0])}<mark>{line.slice(...at)}</mark>{line.slice(at[1])}</> : line}</q> }
   const why = (x: HourNote) => (x.why === 'trop' ? t('C’est plus que ton total.', 'This is more than your total.') : x.why === 'vague' ? t('Ça peut vouloir dire plusieurs choses.', 'This could mean several things.') : t('Le site ne sait pas de quelles heures il s’agit.', 'The site cannot tell which hours these are.'))
   return <>{docs.map(d => {
     const { asks, twice } = openNotes(d.notes), open = asks.length + twice.length, done = new Set([...asks.map(a => a.i), ...twice.flatMap(([, l]) => l.map(x => x.i))]), rest = d.notes.map((note, i) => ({ note, i })).filter(x => !done.has(x.i) && (x.note.path || x.note.ok))
