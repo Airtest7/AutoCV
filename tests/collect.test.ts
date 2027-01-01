@@ -4,7 +4,7 @@ import { merge, readPage } from '../agent/collect'
 import { allowed, parseRobots } from '../agent/web'
 import { atsOf, boardsIn, detail, links, READERS, structured, type Get } from '../lib/ats'
 import { evaluate } from '../lib/eligibility'
-import { countryOf, isPilotJob, plainText, readCriteria, toOffer } from '../lib/posting'
+import { cleanTitle, countryOf, isPilotJob, plainText, readCriteria, sift, toOffer } from '../lib/posting'
 import { emptyProfile, type Criterion, type Profile } from '../lib/types'
 
 const read = (title: string, text: string, country: string) => readCriteria(title, plainText(text), country)
@@ -13,7 +13,7 @@ const has = (cs: Criterion[], t: Criterion['t']) => cs.find(c => c.t === t)
 
 test('ne garde que les postes aux commandes d’un avion', () => {
   for (const t of ['First Officer', 'Copilote ATR 72 H/F', 'Flugkapitän', 'Pilot (m/w/d)', 'Direct Entry Captain - B737', 'Piloto Comercial', 'Flight Instructor', 'Chief Pilot', 'Ferry Pilot', 'Second in Command - PC-12', 'Pilote de ligne', 'Non Type Rated First Officers A320 & ATR 42/72', 'Experienced co-pilots in full-time and permanent positions']) assert.ok(isPilotJob(t), t)
-  for (const t of ['Helicopter Pilot EMS', 'UAV Pilot', 'Pilot Plant Operator', 'Captain - Banquets', 'Pilot Recruiter', 'Copilot Studio Developer', 'Tugboat Captain', 'Pilot Scheduler', 'Fire Captain', 'Cabin Crew', 'Pilot Training Coordinator', 'Pilot Q&A', 'View pilot careers', 'Flight Instructor Certificate', 'Credit for Private Pilot', 'Envoy Pilot Minimum Qualifications', 'Pilots and Flying Operations', 'Pilot Pathways: Horizon to Alaska', 'Pilote de ligne de conditionnement automatisée', 'How Much Do Pilots Make?', 'where to train to become an airline pilot', 'Featured Crew – Captain Jane', 'Devenez PILOTE']) assert.ok(!isPilotJob(t), t)
+  for (const t of ['Helicopter Pilot EMS', 'UAV Pilot', 'Pilot Plant Operator', 'Captain - Banquets', 'Pilot Recruiter', 'Copilot Studio Developer', 'Tugboat Captain', 'Pilot Scheduler', 'Fire Captain', 'Cabin Crew', 'Pilot Training Coordinator', 'Pilot Q&A', 'View pilot careers', 'Flight Instructor Certificate', 'Credit for Private Pilot', 'Envoy Pilot Minimum Qualifications', 'Pilots and Flying Operations', 'Pilot Pathways: Horizon to Alaska', 'Pilote de ligne de conditionnement automatisée', 'How Much Do Pilots Make?', 'where to train to become an airline pilot', 'Featured Crew – Captain Jane', 'More About Horizon Air Pilots', 'EASA AS355 Pilots', 'R44 Pilot', 'Devenez PILOTE']) assert.ok(!isPilotJob(t), t)
 })
 test('lit les critères d’une annonce américaine et ignore ce qui est seulement préféré', () => {
   const { criteria, sure } = read('First Officer', '<h3>Minimum Qualifications</h3><ul><li>FAA ATP certificate or ability to obtain, Restricted ATP accepted</li><li>1,500 hours total time (or R-ATP minimums)</li><li>50 hours multi-engine</li><li>FAA First Class Medical Certificate</li><li>Legal right to work in the United States</li></ul><h3>Preferred Qualifications</h3><ul><li>1,000 hours of turbine time</li><li>A320 type rating</li></ul>', 'US')
@@ -62,4 +62,15 @@ test('un même poste sur plusieurs bases ne fait qu’une offre, et le profil se
   const p: Profile = { ...emptyProfile, licences: [{ type: 'CPL', authority: 'EASA' }], ir: 'me', mcc: 'aps', totalHours: 210, medical: { cls: '1', expires: '', expiresSingle: '', limits: [] } }
   assert.equal(evaluate(o, p).state, 'eligible'); assert.equal(evaluate(o, { ...p, totalHours: 150 }).state, 'ineligible')
   assert.equal(toOffer({ title: 'First Officer', url: 'https://acme.com/x', text: 'x', until: '2026-12-01' }, who, '2027-01-01'), null)
+})
+
+test('une annonce déjà rangée repasse au tri : titre nettoyé, fausse offre retirée', () => {
+  const o = toOffer({ title: 'First Officer B747', url: 'https://x.aero/jobs/1', text: 'We need an ATPL.' }, { name: 'X', code: 'XX', country: 'US' }, '2027-01-01')!
+  assert.equal(cleanTitle('First Officer B747 (opens in a new tab)'), 'First Officer B747')
+  assert.equal(sift(o), o)
+  assert.equal(sift({ ...o, title: 'First Officer B747 (opens in a new tab)' })?.title, 'First Officer B747')
+  assert.equal(sift({ ...o, title: 'x', titleEn: 'More About Horizon Air Pilots' }), null)
+  const open = { ...o, title: 'Pilote, candidature ouverte', live: { ...o.live!, open: true } }
+  assert.equal(sift({ ...open, url: 'https://x.aero/careers/pilots' })?.url, 'https://x.aero/careers/pilots')
+  assert.equal(sift({ ...open, url: 'https://x.aero/careers/University-Pilot-Program' }), null)
 })

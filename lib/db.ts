@@ -9,7 +9,7 @@ import type { Cv } from './cv'
 import { countryName } from './geo'
 import type { Mail } from './mail'
 import { offerById } from './offers'
-import { isPilotJob } from './posting'
+import { sift } from './posting'
 import type { Proposal } from './tailor'
 import { providerOf, SERVERS } from './providers'
 import { normalizeProfile } from './profile'
@@ -119,7 +119,10 @@ export function savePostings(source: string, name: string, offers: Offer[], part
     noteSource(source, name, offers.length, null, at); db().exec('COMMIT')
   } catch (e) { db().exec('ROLLBACK'); throw e }
 }
-export function prunePostings(keep: (o: Offer) => boolean) { const gone = db().prepare('UPDATE postings SET gone = 1 WHERE id = ?'); for (const r of db().prepare('SELECT id, body FROM postings WHERE gone = 0').all() as Row[]) if (!keep(JSON.parse(r.body))) gone.run(r.id) }
+export function prunePostings() {
+  const gone = db().prepare('UPDATE postings SET gone = 1 WHERE id = ?'), tidy = db().prepare('UPDATE postings SET body = ? WHERE id = ?')
+  for (const r of db().prepare('SELECT id, body FROM postings WHERE gone = 0').all() as Row[]) { const o: Offer = JSON.parse(r.body), kept = sift(o); if (!kept) gone.run(r.id); else if (kept !== o) tidy.run(JSON.stringify(kept), r.id) }
+}
 export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }
 export const listSources = () => (db().prepare('SELECT * FROM sources ORDER BY found DESC, name').all() as Row[]).map(r => ({ key: r.key as string, name: r.name as string, at: r.checked_at as string, found: r.found as number, error: r.error as string | null }))
 // Annuaire des compagnies, complété par l'agent : listes officielles, puis site, page de recrutement et adresse relevés sur place.
@@ -138,7 +141,7 @@ export function importRecord(r: { at: string; postings: { source: string; offer:
   // L'annuaire du relevé contient déjà tout ce que celui-ci savait : il le remplace, erreurs comprises.
   db().exec('DELETE FROM companies'); saveCompanies(r.companies)
   const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body, last_seen = excluded.last_seen, gone = 0')
-  const list = r.postings.filter(p => p.offer.live?.open || isPilotJob(p.offer.titleEn || p.offer.title)), read = new Set(r.sources.filter(s => !s.error).map(s => s.key)), here = new Set(list.map(p => p.offer.id))
+  const list = r.postings.flatMap(p => { const offer = sift(p.offer); return offer ? [{ ...p, offer }] : [] }), read = new Set(r.sources.filter(s => !s.error).map(s => s.key)), here = new Set(list.map(p => p.offer.id))
   db().exec('BEGIN')
   // Une annonce que ce relevé n'a plus trouvée, sur une source qu'il a bien lue, a disparu.
   for (const o of db().prepare('SELECT id, source FROM postings WHERE gone = 0 AND last_seen < ?').all(r.at) as Row[]) if (read.has(o.source) && !here.has(o.id)) db().prepare('UPDATE postings SET gone = 1 WHERE id = ?').run(o.id)

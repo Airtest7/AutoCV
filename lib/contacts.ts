@@ -1,4 +1,4 @@
-import { plainText } from './posting'
+import { offTopic, plainText } from './posting'
 
 /** ask : 0 reçoit les candidatures, 1 sert seulement aux questions, 2 adresse générale de la compagnie. */
 export type Address = { email: string; ask: 0 | 1 | 2 }
@@ -59,7 +59,7 @@ const SHUT = /no (?:current(?:ly)? |open |available |pilot |job )*(?:vacanc|open
 /** La page recrute-t-elle des pilotes en continu, sans annonce datée ? « ferme » quand elle dit le contraire. */
 export function openCall(html: string, url: string): 'ouvert' | 'ferme' | null {
   const body = low(plainText(html)), heads = low([...html.matchAll(/<(?:title|h[1-3])\b[^>]*>([\s\S]*?)<\/(?:title|h[1-3])>/gi)].map(m => plainText(m[1])).join('\n'))
-  const path = low(new URL(url).pathname); if (path.length < 2 || /cabin-?crew|cabin-?attendant|helico|calc|enroll|academy|flight-?school|courses?\/|\/ft\/|pathway|flight-?path|pilot-program|career-path|become-an?-|drone|heli-?[kc]opter|marine-pilot|coordinator|training-chief|\/blank$|\/about-[^/]+$|(?:^|[-_/])news/.test(path)) return null
+  if (new URL(url).pathname.length < 2 || offTopic(url)) return null
   const named = CREW.test(heads) || /pilot|flight-?crew|cockpit/.test(low(new URL(url).pathname)); if (!named || body.length < 250 || !INVITES.test(body)) return null
   // Le mot doit revenir dans le texte : un menu qui cite « Pilotes » ne suffit pas.
   if ((body.match(new RegExp(CREW, 'g')) ?? []).length < 3 || !/licen[cs]|hours|heures|stunden|horas|ore di volo|rating|qualification|medical|requirement|requisit|voraussetzung|experience/.test(body)) return null

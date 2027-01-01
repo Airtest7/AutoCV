@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
-import { claimJob, claimProposal, claimRead, importRecord, recoverJobs } from '../lib/db'
+import { claimJob, claimProposal, claimRead, importRecord, prunePostings, recoverJobs } from '../lib/db'
 import { collectIfDue } from './collect'
 import { processJob } from './process'
 import { propose } from './propose'
@@ -19,6 +19,7 @@ process.on('SIGINT', stop); process.on('SIGTERM', stop)
 recoverJobs()
 // Un relevé complet déjà fait évite d'attendre le premier passage.
 if (existsSync('releve/releve.json')) { const n = importRecord(JSON.parse(readFileSync('releve/releve.json', 'utf8'))); if (n) console.log(`Relevé chargé : ${n} offres`) }
+prunePostings()
 console.log('Agent prêt')
 while (running && browser.isConnected()) {
   collectIfDue(browser)

@@ -132,7 +132,7 @@ export type Report = { sources: number; failed: number; offers: number; emails: 
 export async function collect(browser: Browser | null, opt: { limit?: number; only?: RegExp; width?: number; log?: (s: string) => void } = {}): Promise<Report> {
   const today = new Date().toISOString().slice(0, 10), report: Report = { sources: 0, failed: 0, offers: 0, emails: 0, found: [] }, seen = new Set<string>()
   // Un tri plus strict s'applique aussi à ce qui a été relevé avant lui.
-  prunePostings(o => !!o.live?.open || isPilotJob(o.titleEn || o.title))
+  prunePostings()
   const queue: { s: Source; who: Who }[] = [], shared = new Map<string, Who[]>(), push = (s: Source, who: Who) => { const k = keyOf(s); shared.set(k, [...(shared.get(k) ?? []), who]); if (!seen.has(k)) { seen.add(k); queue.push({ s, who }) } }
   const companies = directory(), homes = new Set<string>(); known.clear(); for (const c of companies) known.set(plain(c.name), c)
   for (const [ats, id, name, country] of fixed as [Ats, string, string, string][]) push({ ats, id }, employer(name, country))
