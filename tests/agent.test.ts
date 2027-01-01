@@ -6,24 +6,27 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, type Browser } from 'playwright-core'
+import { createMailbox } from '../testsite/mailbox'
 import { createTestSite } from '../testsite/server'
 import { pilot } from './fixture'
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-'))
-const { db, addDoc, claimJob, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
+const { db, addContact, addDoc, claimRead, getProfile, getReads, getSent, offerFor, removeContact, requestRead, saveMail, claimJob, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
+const { readPiece } = await import('../agent/read')
 const { processJob } = await import('../agent/process')
 const { runApplication } = await import('../agent/run')
 
-const site = createTestSite()
+const site = createTestSite(), box = createMailbox()
 let browser: Browser
 before(async () => {
   await new Promise<void>(r => site.server.listen(0, '127.0.0.1', r))
   process.env.TESTSITE_URL = `http://127.0.0.1:${(site.server.address() as AddressInfo).port}`
+  await new Promise<void>(r => box.server.listen(0, '127.0.0.1', r)); process.env.TESTMAIL_PORT = String((box.server.server.address() as AddressInfo).port)
   const executablePath = process.env.CHROME_PATH
   browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' })
-  db().prepare('INSERT INTO users VALUES (?,?,?,?,?)').run('u', pilot.email, 'x', JSON.stringify(pilot), '')
+  db().prepare('INSERT INTO users VALUES (?,?,?,?,?)').run('u', pilot.email, 'x', JSON.stringify({ ...pilot, totalHours: 205.5 }), '')
 })
-after(async () => { await browser.close(); site.server.close(); db().close(); rmSync(process.env.DATA_DIR!, { recursive: true }) })
+after(async () => { await browser.close(); site.server.close(); box.server.close(); db().close(); rmSync(process.env.DATA_DIR!, { recursive: true }) })
 /** Joue le rôle du candidat : touche la case « Je ne suis pas un robot » dès qu'une page lui est confiée. */
 const candidate = async (id: string) => {
   const seen: string[] = []
@@ -103,4 +106,29 @@ test('captcha et envoi sans confirmation reviennent au candidat', async () => {
 test('les pièces sont chiffrées sur le disque', () => {
   const dir = join(process.env.DATA_DIR!, 'pieces')
   for (const f of readdirSync(dir)) assert.ok(!readFileSync(join(dir, f)).includes('%PDF'))
+})
+test('e-mail : reçu par la boîte de test avec le texte et les seules pièces choisies', async () => {
+  const id = addContact('u', { name: 'Petit Opérateur', code: '', country: 'FR', email: 'vol@petit.example' })
+  addDoc('u', { kind: 'licence', filename: 'licence.pdf', mime: 'application/pdf' }, Buffer.from('%PDF-1.4 licence'))
+  saveMail('u', id, { subject: 'Pilote à Lyon', body: 'Bonjour,\nJuste ce texte.', docs: ['licence'] })
+  createApplication('u', id); await work()
+  const a = get(id); assert.equal(a.status, 'submitted', JSON.stringify(a)); assert.equal(box.received.length, 1)
+  const { to, raw } = box.received[0]
+  assert.deepEqual(to, ['vol@petit.example']); assert.match(raw, /Reply-To: lea@example\.com/); assert.match(raw, /Juste ce texte\./); assert.match(raw, /filename=licence\.pdf/); assert.doesNotMatch(raw, /filename=cv/)
+  assert.equal(getSent('u')[a.id].to, 'vol@petit.example'); assert.deepEqual(getSent('intrus'), {})
+  removeContact('u', id); assert.ok(offerFor('u', id)); assert.equal(offerFor('intrus', id), undefined)
+})
+test('e-mail : pièce absente demandée, serveur injoignable sans risque de doublon', async () => {
+  const id = addContact('u', { name: 'Autre', code: '', country: '', email: 'b@autre.example' }); saveMail('u', id, { subject: 's', body: 'b', docs: ['mcc'] })
+  createApplication('u', id); await work(); assert.deepEqual(get(id).asks, [{ type: 'document', kind: 'mcc', label: 'Attestation MCC' }])
+  saveMail('u', id, { subject: 's', body: 'b', docs: [] }); requeue('u', get(id).id)
+  const port = process.env.TESTMAIL_PORT; process.env.TESTMAIL_PORT = '1'; await work(); assert.equal(get(id).status, 'failed')
+  process.env.TESTMAIL_PORT = port; assert.ok(requeue('u', get(id).id)); await work(); assert.equal(get(id).status, 'submitted'); assert.equal(box.received.length, 2)
+})
+test('une photo de carnet est lue et remplit les cases vides', async () => {
+  const { createCanvas } = await import('@napi-rs/canvas'), c = createCanvas(1200, 500), x = c.getContext('2d')
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 1200, 500); x.fillStyle = '#111'; x.font = '36px sans-serif'; ['Total flight time: 812:00', 'MEP: 40:30', 'Night: 12:30'].forEach((l, i) => x.fillText(l, 80, 100 + i * 90))
+  const id = addDoc('u', { kind: 'carnet', filename: 'IMG_1.png', mime: 'image/png' }, c.toBuffer('image/png')); requestRead('intrus', id, 'local'); assert.equal(claimRead(), null)
+  requestRead('u', id, 'local'); await readPiece(claimRead()!)
+  const p = getProfile('u'); assert.equal(getReads('u')[id].status, 'done', JSON.stringify(getReads('u')[id])); assert.equal(p.totalHours, 205.5); assert.deepEqual(p.hours.mep, { other: 40.5 }); assert.equal(p.extras.night, 12.5); assert.equal(p.sources['extras.night'].name, 'IMG_1.png')
 })

@@ -1,13 +1,12 @@
-import { finishProposal, getCvs, getLetters, getProfile } from '../lib/db'
+import { offerFor, finishProposal, getCvs, getLetters, getProfile } from '../lib/db'
 import { emptyCv } from '../lib/cv'
 import { evaluate } from '../lib/eligibility'
 import { letterFor } from '../lib/letter'
-import { offerById } from '../lib/offers'
 import { tailor, TailorError } from '../lib/tailor'
 
 export async function propose({ userId, offerId }: { userId: string; offerId: string }) {
   try {
-    const offer = offerById(offerId)
+    const offer = offerFor(userId, offerId)
     if (!offer) throw new TailorError('Offre inconnue.')
     const profile = getProfile(userId), { [offerId]: _, ...base } = getLetters(userId)
     const proposal = await tailor(offer, profile, getCvs(userId)[''] ?? emptyCv, letterFor(base, offer, profile), evaluate(offer, profile).checks.map(c => c.label))

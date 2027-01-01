@@ -4,6 +4,7 @@ export default {
   // Une pièce peut peser 10 Mo, plus l'enveloppe du formulaire.
   experimental: { serverActions: { bodySizeLimit: '11mb' } },
   poweredByHeader: false,
+  serverExternalPackages: ['tesseract.js', '@napi-rs/canvas'],
   // Les actions reçoivent des données personnelles : on ne les écrit pas dans les journaux.
   logging: { serverFunctions: false },
   async headers() {

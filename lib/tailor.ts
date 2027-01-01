@@ -40,7 +40,9 @@ export function inventedNumbers(output: string, sources: string) {
 }
 
 export async function tailor(offer: Offer, p: Profile, cv: Cv, letter: string, criteria: string[]): Promise<Proposal> {
-  const { declared: _, email: _e, phone: _p, birthDate: _b, heightCm: _h, ...facts } = p
+  // Ni coordonnées, ni numéro de licence, ni restrictions médicales : l'IA n'en a pas besoin.
+  const { declared: _, sources: _s, email: _e, phone: _p, birthDate: _b, heightCm: _h, medical, licences, ...rest } = p
+  const facts = { ...rest, licences: licences.map(l => `${l.type} ${l.authority}`), medicalClass: medical.cls }
   const source = [
     `<offre>\nCompagnie : ${offer.airline}\nPoste : ${letterLang(offer) === 'fr' ? offer.title : offer.titleEn}\nLieu : ${offer.place}\nCritères :\n${criteria.map(c => `- ${c}`).join('\n')}\n</offre>`,
     `<profil>\n${JSON.stringify(facts)}\n</profil>`, `<cv_general>\n${cvText(cv)}\n</cv_general>`, `<lettre_generale>\n${letter}\n</lettre_generale>`,

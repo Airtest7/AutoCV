@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { offerById } from '../lib/offers'
+import { createMailbox } from './mailbox'
 
 type State = { offer: string; email: string; data: Record<string, string> }
 const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
@@ -56,4 +57,6 @@ export function createTestSite() {
 if (process.argv[1]?.endsWith('server.ts')) {
   const port = Number(new URL(process.env.TESTSITE_URL || 'http://localhost:4100').port || 80)
   createTestSite().server.listen(port, '127.0.0.1', () => console.log(`Site carrière de test sur http://localhost:${port}`))
+  const box = Number(process.env.TESTMAIL_PORT || 4125)
+  createMailbox().server.listen(box, '127.0.0.1', () => console.log(`Boîte e-mail de test sur le port ${box}`))
 }

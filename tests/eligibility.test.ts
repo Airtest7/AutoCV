@@ -10,7 +10,7 @@ const state = (id: string, p: Partial<Profile> = {}) => evaluate(offerById(id)!,
 
 test('une jeune pilote européenne accède aux offres européennes seulement', () => {
   const ok = OFFERS.filter(o => evaluate(o, pilot, now).state === 'eligible').map(o => o.id)
-  assert.deepEqual(ok, ['air-france-pilote', 'ryanair-cadet', 'wizz-cadet', 'enter-air-fo'])
+  assert.deepEqual(ok, ['air-france-pilote', 'ryanair-cadet', 'wizz-cadet', 'enter-air-fo', 'corsair-pnt', 'zimex-atr'])
   assert.equal(state('virgin-australia-fo'), 'ineligible')
   assert.equal(state('condor-a32x'), 'ineligible')
 })

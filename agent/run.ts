@@ -107,7 +107,10 @@ export async function runApplication(page: Page, url: string, ctx: Context, h: H
     }
 
     const signature = `${page.url()}|${fields.map(f => f.label).join('|')}`
-    if (signature === previous) return { status: 'failed', reason: problem ? `Le site bloque cette étape : ${problem}` : "Le site ne passe pas à l'étape suivante." }
+    if (signature === previous) {
+      const refused = problem ? [] : await page.locator('input:invalid, select:invalid, textarea:invalid').evaluateAll(all => [...new Set(all.map(e => ((e as HTMLInputElement).labels?.[0]?.textContent ?? '').replace(/\s*\*\s*$/, '').trim()).filter(Boolean))])
+      return { status: 'failed', reason: problem ? `Le site bloque cette étape : ${problem}` : refused.length ? `Le site refuse : ${refused.join(', ')}.` : "Le site ne passe pas à l'étape suivante." }
+    }
     previous = signature
     const at = page.url()
 
@@ -115,7 +118,11 @@ export async function runApplication(page: Page, url: string, ctx: Context, h: H
     for (const f of fields) {
       const p = plan(f, ctx), el = page.locator(`[data-agent="${f.id}"]`)
       if (p.do === 'ask') asks.push({ type: 'question', key: p.key, label: f.label.replace(/\s*\*\s*$/, ''), ...(f.type === 'checkbox' ? { options: ['Oui', 'Non'] } : f.options ? { options: f.options.filter(o => o.value !== '').map(o => o.text) } : {}) })
-      else if (p.do === 'fill') await el.fill(p.value)
+      else if (p.do === 'fill') {
+        await el.fill(p.value)
+        // Un champ en heures entières refuse « 212.5 » sans rien dire. On arrondit vers le bas, jamais vers le haut.
+        if (f.type === 'number' && await el.evaluate((x: HTMLInputElement) => x.validity.stepMismatch)) await el.fill(String(Math.floor(Number(p.value))))
+      }
       else if (p.do === 'check') await el.check()
       else if (p.do === 'choose') f.type === 'radio' ? await page.locator(`[data-agent="${f.id}-${p.value}"]`).check() : await el.selectOption(p.value)
       else if (p.do === 'file') {

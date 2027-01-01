@@ -20,7 +20,7 @@ const SECTIONS: [string, [DocKind, string][]][] = [
   ]],
 ]
 const PROOF: Partial<Record<DocKind, (c: Criterion) => boolean>> = {
-  licence: c => c.t === 'licence' || (c.t === 'flag' && c.field === 'meIr'), medical: c => c.t === 'flag' && c.field === 'medical1',
+  licence: c => c.t === 'licence' || c.t === 'ir' || c.t === 'rating', medical: c => c.t === 'medical', qualification: c => c.t === 'type' || c.t === 'cs25',
   carnet: c => c.t === 'hours' || c.t === 'pic' || c.t === 'hoursByTraining', atpl: c => c.t === 'flag' && c.field === 'atplTheory',
   mcc: c => c.t === 'mcc', uprt: c => c.t === 'flag' && c.field === 'uprt', anglais: c => c.t === 'language' && c.code === 'en', diplome: c => c.t === 'education',
   passeport: c => c.t === 'nationality', travail: c => c.t === 'rightToWork',

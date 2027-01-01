@@ -4,8 +4,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { dataDir, decrypt, encrypt, sitePassword } from './crypto'
 import type { Cv } from './cv'
+import { countryName } from './geo'
+import type { Mail } from './mail'
+import { offerById } from './offers'
 import type { Proposal } from './tailor'
-import { emptyProfile, type Application, type AppStatus, type Ask, type DocKind, type Profile } from './types'
+import { normalizeProfile } from './profile'
+import { type Application, type AppStatus, type Ask, type DocKind, type Offer, type Profile } from './types'
 
 let handle: DatabaseSync | undefined
 export function db() {
@@ -25,6 +29,10 @@ export function db() {
     CREATE TABLE IF NOT EXISTS proposals (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, status TEXT NOT NULL, body TEXT, error TEXT, PRIMARY KEY (user_id, offer_id));
     CREATE TABLE IF NOT EXISTS live (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, frame BLOB NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS live_inputs (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications ON DELETE CASCADE, input TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS reads (doc_id TEXT PRIMARY KEY REFERENCES documents ON DELETE CASCADE, mode TEXT NOT NULL, status TEXT NOT NULL, filled INTEGER NOT NULL DEFAULT 0, error TEXT);
+    CREATE TABLE IF NOT EXISTS contacts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, name TEXT NOT NULL, code TEXT NOT NULL, country TEXT NOT NULL, email TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (user_id, email));
+    CREATE TABLE IF NOT EXISTS mails (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
+    CREATE TABLE IF NOT EXISTS sent (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, body BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
   return handle
@@ -34,8 +42,54 @@ type Row = Record<string, any>
 
 // Profil
 export const getProfile = (userId: string): Profile =>
-  ({ ...emptyProfile, ...JSON.parse((db().prepare('SELECT profile FROM users WHERE id = ?').get(userId) as Row).profile) })
+  normalizeProfile(JSON.parse((db().prepare('SELECT profile FROM users WHERE id = ?').get(userId) as Row).profile))
 export const saveProfile = (userId: string, p: Profile) => { db().prepare('UPDATE users SET profile = ? WHERE id = ?').run(JSON.stringify(p), userId) }
+/** Lecture et écriture d'un seul tenant : le site et l'agent modifient le même profil. */
+export function editProfile(userId: string, change: (p: Profile) => Profile) {
+  db().exec('BEGIN IMMEDIATE')
+  try { const next = change(getProfile(userId)); saveProfile(userId, next); db().exec('COMMIT'); return next } catch (e) { db().exec('ROLLBACK'); throw e }
+}
+
+// Lectures automatiques des pièces, faites par l'agent en arrière-plan.
+export type ReadJob = { docId: string; userId: string; mode: 'local' | 'ai' }
+export type ReadState = { mode: ReadJob['mode']; status: 'queued' | 'running' | 'done' | 'error'; filled: number; error: string | null }
+export const requestRead = (userId: string, docId: string, mode: ReadJob['mode']) => { db().prepare("INSERT INTO reads (doc_id, mode, status) SELECT id, ?, 'queued' FROM documents WHERE id = ? AND user_id = ? ON CONFLICT DO UPDATE SET mode = excluded.mode, status = 'queued', filled = 0, error = NULL WHERE status IN ('done','error')").run(mode, docId, userId) }
+export function claimRead(): ReadJob | null {
+  const r = db().prepare("UPDATE reads SET status = 'running' WHERE rowid = (SELECT rowid FROM reads WHERE status = 'queued' ORDER BY rowid LIMIT 1) RETURNING doc_id, mode").get() as Row | undefined
+  const d = r && db().prepare('SELECT user_id FROM documents WHERE id = ?').get(r.doc_id) as Row | undefined
+  return r && d ? { docId: r.doc_id, userId: d.user_id, mode: r.mode } : null
+}
+export const finishRead = (docId: string, status: 'done' | 'error', filled: number, error: string | null = null) => { db().prepare('UPDATE reads SET status = ?, filled = ?, error = ? WHERE doc_id = ?').run(status, filled, error, docId) }
+export const getReads = (userId: string): Record<string, ReadState> =>
+  Object.fromEntries((db().prepare('SELECT r.* FROM reads r JOIN documents d ON d.id = r.doc_id WHERE d.user_id = ?').all(userId) as Row[]).map(r => [r.doc_id, { mode: r.mode, status: r.status, filled: r.filled, error: r.error }]))
+
+// Opérateurs ajoutés par le candidat, avec l'adresse où il veut écrire.
+const toOffer = (r: Row): Offer => ({
+  id: `perso-${r.id}`, code: r.code || r.name.replace(/[^\p{L}]/gu, '').slice(0, 3).toUpperCase(), airline: r.name, title: 'Candidature spontanée', titleEn: 'Pilot', place: r.country ? countryName(r.country) : 'Pays non précisé', country: r.country,
+  url: '', checkedAt: r.created_at.slice(0, 10), status: 'ouverte', criteria: [], documents: [], email: r.email, own: true,
+})
+export const listContacts = (userId: string) => (db().prepare('SELECT * FROM contacts WHERE user_id = ? ORDER BY created_at, rowid').all(userId) as Row[]).map(toOffer)
+export function addContact(userId: string, c: { name: string; code: string; country: string; email: string }) {
+  const id = randomUUID()
+  db().prepare('INSERT INTO contacts VALUES (?,?,?,?,?,?,?)').run(id, userId, c.name, c.code, c.country, c.email, now())
+  return `perso-${id}`
+}
+/** Un opérateur déjà contacté reste, pour garder la trace de l'envoi. */
+export const removeContact = (userId: string, offerId: string) => { db().prepare('DELETE FROM contacts WHERE user_id = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM applications WHERE user_id = ? AND offer_id = ?)').run(userId, offerId.slice(6), userId, offerId) }
+/** Offre suivie par le site, ou opérateur ajouté par ce candidat. */
+export const offerFor = (userId: string, id: string) => offerById(id) ?? listContacts(userId).find(o => o.id === id)
+
+// E-mails : offer_id '' contient le modèle français, 'en' le modèle anglais.
+export const getMails = (userId: string): Record<string, Mail> =>
+  Object.fromEntries((db().prepare('SELECT offer_id, body FROM mails WHERE user_id = ?').all(userId) as Row[]).map(r => [r.offer_id, JSON.parse(r.body)]))
+export function saveMail(userId: string, offerId: string, mail: Mail | null) {
+  if (mail === null) db().prepare('DELETE FROM mails WHERE user_id = ? AND offer_id = ?').run(userId, offerId)
+  else db().prepare('INSERT INTO mails VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, JSON.stringify(mail))
+}
+export type SentMail = { to: string; replyTo: string; subject: string; body: string; files: string[] }
+export const keepSent = (applicationId: string, m: SentMail) => { db().prepare('INSERT INTO sent VALUES (?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(applicationId, encrypt(Buffer.from(JSON.stringify(m)))) }
+export const getSent = (userId: string): Record<string, SentMail> =>
+  Object.fromEntries((db().prepare('SELECT s.* FROM sent s JOIN applications a ON a.id = s.application_id WHERE a.user_id = ?').all(userId) as Row[]).map(r => [r.application_id, JSON.parse(decrypt(Buffer.from(r.body)).toString())]))
 
 // Pièces : les fichiers sont chiffrés sur le disque.
 export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string }
@@ -146,7 +200,7 @@ export function claimJob(): Job | null {
 }
 /** Après un arrêt brutal : on reprend ce qui n'était pas parti, on signale ce qui l'était peut-être. */
 export function recoverJobs() {
-  db().exec("DELETE FROM live; DELETE FROM live_inputs; UPDATE proposals SET status = 'queued' WHERE status = 'running'")
+  db().exec("DELETE FROM live; DELETE FROM live_inputs; UPDATE proposals SET status = 'queued' WHERE status = 'running'; UPDATE reads SET status = 'queued' WHERE status = 'running'")
   // Une vérification en direct ne survit pas à la fermeture du navigateur : la candidature repart de zéro.
   db().exec(`UPDATE applications SET status = 'running' WHERE status = 'needs_you' AND asks LIKE '%"type":"live"%'`)
   for (const r of db().prepare("SELECT id, submit_started FROM applications WHERE status = 'running'").all() as Row[]) {

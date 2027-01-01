@@ -13,10 +13,10 @@ test('un CV PDF remplit le profil', async () => {
   const pdf = await letterPdf('Léa Martin\nlea@example.com\n+33 6 12 34 56 78\nCPL(A) EASA, ME/IR, ATPL théorique\nAPS MCC, UPRT avancé\nFormation intégrée\nTotal : 1 205 h\nPIC : 75 h\nAnglais OACI niveau 5')
   assert.equal(sniff(pdf), 'application/pdf')
   const r = readCv(await pdfText(pdf))
-  assert.deepEqual(r, { email: 'lea@example.com', phone: '+33 6 12 34 56 78', totalHours: 1205, picHours: 75, licences: [{ type: 'CPL', authority: 'EASA' }], meIr: true, atplTheory: true, uprt: true, mcc: 'aps', training: 'integrated', languages: { en: 5 } })
+  assert.deepEqual(r, { email: 'lea@example.com', phone: '+33 6 12 34 56 78', totalHours: 1205, picHours: 75, licences: [{ type: 'CPL', authority: 'EASA' }], ir: 'me', atplTheory: true, uprt: true, mcc: 'aps', training: 'integrated', languages: { en: 5 } })
 })
 test('une saisie du candidat n’est jamais écrasée', () => {
-  const { profile, filled } = mergeProfile({ ...emptyProfile, totalHours: 210, meIr: false }, { totalHours: 180, meIr: true, picHours: 80 })
-  assert.equal(profile.totalHours, 210); assert.equal(profile.meIr, false); assert.deepEqual(filled, ['picHours'])
+  const { profile, filled } = mergeProfile({ ...emptyProfile, totalHours: 210, ir: 'se' }, { totalHours: 180, ir: 'me', picHours: 80 })
+  assert.equal(profile.totalHours, 210); assert.equal(profile.ir, 'se'); assert.deepEqual(filled, ['picHours'])
 })
 test('un faux PDF est refusé', () => assert.equal(sniff(Buffer.from('<html>')), null))

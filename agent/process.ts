@@ -1,22 +1,58 @@
 import type { Browser } from 'playwright-core'
-import { getAnswers, getCvs, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, readDoc, requeue, setStatus, siteAccount, type Job } from '../lib/db'
+import { getAnswers, getCvs, getMails, keepSent, offerFor, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, readDoc, requeue, setStatus, siteAccount, type Job } from '../lib/db'
 import { letterFor } from '../lib/letter'
-import { offerById } from '../lib/offers'
+import { MAIL_BYTES, mailFor } from '../lib/mail'
 import { cvPdf, letterPdf } from '../lib/pdf'
 import { handOver } from './live'
+import { deliver, type Attachment } from './mail'
 import { runApplication } from './run'
+import { DOC_KINDS, type DocKind, type Offer } from '../lib/types'
 
 /** Cette version n'envoie rien aux compagnies : tout part vers le site carrière de test. */
 const target = (offerId: string) => `${process.env.TESTSITE_URL || 'http://localhost:4100'}/${offerId}`
 
+/** Pièces d'une candidature. Pour une offre : fichier déposé exprès, sinon version adaptée, sinon dossier général. */
+async function pieces(userId: string, offer: Offer) {
+  const profile = getProfile(userId), docs = listDocs(userId), letter = letterFor(getLetters(userId), offer, profile), pdf = await letterPdf(letter)
+  const version = getCvs(userId)[offer.id], ownCv = version && await cvPdf(version, profile)
+  const file = (kind: DocKind) => {
+    if (kind === 'lettre') return { name: 'lettre-de-motivation.pdf', mimeType: 'application/pdf', buffer: pdf }
+    if (kind === 'cv' && ownCv) return { name: 'cv.pdf', mimeType: 'application/pdf', buffer: ownCv }
+    const doc = pickDoc(docs, kind, offer.id), found = doc && readDoc(userId, doc.id)
+    return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: found.data } : null
+  }
+  return { profile, letter, file }
+}
+
+async function processMail(job: Job, offer: Offer) {
+  const { profile, file } = await pieces(job.userId, offer), mail = mailFor(getMails(job.userId), offer, profile)
+  const files: Attachment[] = [], missing: DocKind[] = []
+  for (const kind of mail.docs) { const f = file(kind); if (f) files.push({ filename: f.name, contentType: f.mimeType, content: f.buffer }); else missing.push(kind) }
+  const stop = (label: string) => { logEvent(job.id, "L'agent attend ta réponse"); setStatus(job.id, 'needs_you', { asks: [{ type: 'human', label }] }) }
+  if (missing.length) { logEvent(job.id, "L'agent attend ta réponse"); return setStatus(job.id, 'needs_you', { asks: missing.map(kind => ({ type: 'document', kind, label: DOC_KINDS[kind] })) }) }
+  if (files.reduce((n, f) => n + f.content.length, 0) > MAIL_BYTES) return stop('Les pièces jointes dépassent 15 Mo. Retires-en, ou dépose des fichiers plus légers, puis relance.')
+  logEvent(job.id, `E-mail prêt pour ${offer.email}, ${files.length} ${files.length > 1 ? 'pièces jointes' : 'pièce jointe'}`)
+  let sending = false
+  try {
+    sending = true; markSubmitStarted(job.id, true)
+    await deliver({ name: `${profile.firstName} ${profile.lastName}`.trim(), to: offer.email!, replyTo: profile.email, subject: mail.subject, body: mail.body, files })
+    keepSent(job.id, { to: offer.email!, replyTo: profile.email, subject: mail.subject, body: mail.body, files: files.map(f => f.filename) })
+    logEvent(job.id, 'E-mail envoyé'); setStatus(job.id, 'submitted')
+  } catch (e) {
+    console.error(job.id, (e as Error).message)
+    const code = (e as { code?: string; responseCode?: number })
+    // Connexion impossible ou refus net du serveur : rien n'est parti, on peut relancer sans risque de doublon.
+    if (code.responseCode || ['ECONNECTION', 'ECONNREFUSED', 'EDNS', 'EENVELOPE', 'EAUTH', 'ESOCKET'].includes(code.code ?? '')) { markSubmitStarted(job.id, false); logEvent(job.id, "L'e-mail n'est pas parti"); setStatus(job.id, 'failed') }
+    else if (sending) setStatus(job.id, 'needs_you', { asks: [{ type: 'human', label: "La connexion s'est coupée pendant l'envoi de l'e-mail. Il est peut-être arrivé." }] })
+  }
+}
+
 export async function processJob(browser: Browser, job: Job, onWait: (waiting: boolean) => void = () => {}) {
-  const offer = offerById(job.offerId)
+  const offer = offerFor(job.userId, job.offerId)
   if (!offer) return setStatus(job.id, 'failed')
+  if (offer.email) return processMail(job, offer)
   const url = target(offer.id), site = `${new URL(url).host}/${offer.id}`
-  const profile = getProfile(job.userId), docs = listDocs(job.userId), letters = getLetters(job.userId)
-  const letter = letterFor(letters, offer, profile)
-  const pdf = await letterPdf(letter)
-  const version = getCvs(job.userId)[offer.id], ownCv = version && await cvPdf(version, profile)
+  const { profile, letter, file } = await pieces(job.userId, offer)
   const account = siteAccount(job.userId, site, profile.email)
   const answers = getAnswers(job.userId)
   const context = await browser.newContext({ locale: 'fr-FR' })
@@ -29,13 +65,7 @@ export async function processJob(browser: Browser, job: Job, onWait: (waiting: b
       onAccountReady: () => markAccountReady(job.userId, site),
       onSubmit: started => { sending = started; markSubmitStarted(job.id, started) },
       human: page => handOver(page, job.id, onWait),
-      file: kind => {
-        if (kind === 'lettre') return { name: 'lettre-de-motivation.pdf', mimeType: 'application/pdf', buffer: pdf }
-        // Pour une offre : fichier déposé exprès, sinon version adaptée, sinon CV général.
-        if (kind === 'cv' && ownCv) return { name: 'cv.pdf', mimeType: 'application/pdf', buffer: ownCv }
-        const doc = pickDoc(docs, kind, offer.id), found = doc && readDoc(job.userId, doc.id)
-        return found ? { name: found.doc.filename, mimeType: found.doc.mime, buffer: found.data } : null
-      },
+      file,
     })
     if (out.status === 'submitted') setStatus(job.id, 'submitted', { reference: out.reference })
     else if (out.status === 'needs_you') {

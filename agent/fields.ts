@@ -1,5 +1,7 @@
 import type { DocKind, Profile } from '../lib/types'
 import { countryName } from '../lib/geo'
+import { hoursOf } from '../lib/profile'
+import type { Metric } from '../lib/types'
 
 export type Field = {
   id: string; label: string; type: string; required: boolean; value: string
@@ -21,6 +23,10 @@ const FILES: [DocKind, RegExp][] = [
 ]
 const yes = /^(oui|yes|ja|si|true|1)$/, no = /^(non|no|nein|false|0)$/
 
+/** Un total partiellement connu n'est pas écrit dans un formulaire : l'agent demande. */
+const hours = (p: Profile, m: Metric) => { const h = hoursOf(p, m); return h && h.min === h.max ? h.min : null }
+const MEDICAL: Record<string, string> = { '1': 'Class 1', '2': 'Class 2', '3': 'Class 3', lapl: 'LAPL' }
+
 // Du plus précis au plus général : la première règle qui reconnaît le libellé gagne.
 const RULES: [RegExp, (c: Context) => string | number | boolean | null | undefined][] = [
   [/first name|given name|prenom|vorname/, c => c.profile.firstName],
@@ -30,12 +36,30 @@ const RULES: [RegExp, (c: Context) => string | number | boolean | null | undefin
   [/birth|naissance|geburt|nacimiento/, c => c.profile.birthDate],
   [/nationalit|citizenship|nacionalidad/, c => c.profile.nationalities.map(countryName).join(', ')],
   [/\bcity\b|ville|stadt|ciudad/, c => c.profile.city], [/^country|country of residence|^pays|^land$|^pais$/, c => c.profile.country && countryName(c.profile.country)],
-  [/\bpic\b|pilot.in.command|commandant de bord/, c => c.profile.picHours],
-  [/total.*(hours|time|heures)|(hours|heures).*total|flight hours|heures de vol|flugstunden/, c => c.profile.totalHours],
+  [/(medical|medecin).*(expir|valid until|validity|validite)/, c => c.profile.medical.expires],
+  [/(medical|medecin).*(restriction|limitation)/, c => (c.profile.medical.cls === null ? null : c.profile.medical.limits.join(', ') || 'None')],
+  [/medical.*class|classe.*medical/, c => c.profile.medical.cls && (MEDICAL[c.profile.medical.cls] ?? null)],
+  [/(turbine).*(pic|command|cdb)|(pic|command|cdb).*turbine/, c => hours(c.profile, 'picTurbine')],
+  [/(multi.?engine|multimoteur|\bme\b).*(pic|command|cdb)|(pic|command|cdb).*(multi.?engine|multimoteur|\bme\b)/, c => hours(c.profile, 'picMe')],
+  [/\b(type|on type|sur type)\b.*(hours|heures)|(hours|heures) (on|sur) (type|[ab]\d{3})/, () => null],
+  [/turbine.*(hours|time|heures)|(hours|heures).*turbine|^turbine$/, c => hours(c.profile, 'turbine')],
+  [/cs.?25/, c => hours(c.profile, 'cs25')], [/cs.?23/, c => hours(c.profile, 'cs23')], [/\bjet\b.*(hours|time|heures)|heures.*\bjet\b/, c => hours(c.profile, 'jet')],
+  [/multi.?(crew|pilot).*(hours|time|heures)|heures.*equipage/, c => hours(c.profile, 'multiCrew')],
+  [/(multi.?engine|multimoteur|\bme\b).*(hours|time|heures)|(total|hours|heures).*(multi.?engine|multimoteur|\bme\b)/, c => hours(c.profile, 'me')],
+  [/(single.?engine|monomoteur|\bse\b).*(hours|time|heures)|(total|hours|heures).*(single.?engine|monomoteur|\bse\b)/, c => hours(c.profile, 'se')],
+  [/(night|nuit).*(hours|time|heures)|(hours|heures).*(night|nuit)|^(night|nuit)$/, c => hours(c.profile, 'night')],
+  [/(instrument|\bifr\b).*(hours|time|heures)|(hours|heures).*(instrument|\bifr\b)/, c => hours(c.profile, 'ifr')],
+  [/(simulator|simulateur|\bfstd\b).*(hours|time|heures)|(hours|heures).*(simulat|\bfstd\b)/, c => hours(c.profile, 'sim')],
+  [/(last|past|dernier).*12.*(month|mois).*|12 derniers mois/, c => hours(c.profile, 'recent12')], [/(last|past|dernier).*90.*(day|jour)|90 derniers jours/, c => hours(c.profile, 'recent90')],
+  [/type ratings?|qualifications? de type/, c => c.profile.types && (c.profile.types.map(t => t.name).filter(Boolean).join(', ') || 'None')],
+  [/\bpic\b|pilot.in.command|commandant de bord|command (hours|time)|^command$/, c => hours(c.profile, 'pic')],
+  [/total.*(hours|time|heures)|(hours|heures).*total|flight hours|heures de vol|flugstunden/, c => hours(c.profile, 'total')],
+  [/licen[cs]e (number|no)\b|numero de (la )?licence/, c => c.profile.licences[0]?.number],
+  [/available|availability|disponib|start date/, c => c.profile.available], [/relocat|mobilite/, c => c.profile.relocate],
   [/licen[cs]e.*(authority|autorite)|issuing authority|autorite.*(licence|delivr)/, c => c.profile.licences[0]?.authority],
   [/licen[cs]e type|type.*licen[cs]e|^licen[cs]e$|^licen[cs]e held/, c => c.profile.licences[0]?.type],
-  [/instrument rating|\bir ?\/ ?me\b|\bme ?\/ ?ir\b/, c => c.profile.meIr], [/atpl/, c => c.profile.atplTheory], [/uprt/, c => c.profile.uprt],
-  [/\bmcc\b/, c => c.profile.mcc === null ? null : c.profile.mcc !== 'none'], [/medical/, c => c.profile.medical1],
+  [/instrument rating|\bir ?\/ ?me\b|\bme ?\/ ?ir\b/, c => c.profile.ir && c.profile.ir === 'me'], [/atpl/, c => c.profile.atplTheory], [/uprt/, c => c.profile.uprt],
+  [/\bmcc\b/, c => c.profile.mcc === null ? null : c.profile.mcc !== 'none'], [/medical/, c => (c.profile.medical.cls === null ? null : c.profile.medical.cls === '1')],
   [/(icao|oaci|english|anglais).*(level|niveau)|(level|niveau).*(english|anglais)/, c => c.profile.languages.en],
   [/height|taille/, c => c.profile.heightCm],
   [/cover letter|motivation/, c => c.letter],

@@ -3,10 +3,12 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { cleanCv, parseCv, type Cv } from '../lib/cv'
-import { addDoc, createApplication, dropOfferCvFile, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
+import { addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferCvFile, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
+import { cleanMail, isEmail, type Mail } from '../lib/mail'
+import { canApply } from '../lib/ready'
+import { READABLE } from '../lib/read'
 import { classify, mergeProfile, pdfText, readCv, sniff } from '../lib/extract'
-import { offerById } from '../lib/offers'
 import { aiReady } from '../lib/tailor'
 import { DOC_KINDS, emptyProfile, type DocKind, type Profile } from '../lib/types'
 
@@ -21,12 +23,12 @@ export async function authenticate(_: string | null, form: FormData): Promise<st
 }
 export async function logout() { await closeSession(); redirect('/') }
 
-export type DropResult = { added: { name: string; kind: DocKind }[]; refused: { name: string; why: string }[]; filled: string[] }
+export type DropResult = { added: { name: string; kind: DocKind }[]; refused: { name: string; why: string }[]; filled: string[]; reading: number }
 export async function dropFiles(form: FormData): Promise<DropResult> {
   const user = await requireUser()
   const offerId = form.get('offerId') ? String(form.get('offerId')) : null
-  if (offerId && !offerById(offerId)) throw new Error('Offre inconnue')
-  const res: DropResult = { added: [], refused: [], filled: [] }
+  if (offerId && !offerFor(user.id, offerId)) throw new Error('Offre inconnue')
+  const res: DropResult = { added: [], refused: [], filled: [], reading: 0 }
   for (const file of form.getAll('files')) {
     if (!(file instanceof File)) continue
     const name = file.name.replace(/[\u0000-\u001f/\\"]/g, '_').slice(-120)
@@ -38,14 +40,13 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
     const kind = isKind(forced) ? forced : classify(name, text)
     // Un nouveau fichier pour cette offre remplace la version précédente.
     if (kind === 'cv' && offerId) { dropOfferCvFile(user.id, offerId); saveCv(user.id, offerId, null) }
-    addDoc(user.id, { kind, filename: name, mime, offerId }, data)
+    const id = addDoc(user.id, { kind, filename: name, mime, offerId }, data)
     res.added.push({ name, kind })
     if (kind === 'cv' && !offerId) saveCv(user.id, '', null)
     if (kind === 'cv' && !offerId && text) {
-      const merged = mergeProfile(getProfile(user.id), readCv(text))
-      saveProfile(user.id, merged.profile); res.filled.push(...merged.filled)
-      saveCv(user.id, '', parseCv(text, merged.profile))
-    }
+      const profile = editProfile(user.id, p => { const m = mergeProfile(p, readCv(text), { name, kind }); res.filled.push(...m.filled); return m.profile })
+      saveCv(user.id, '', parseCv(text, profile))
+    } else if (!offerId && (READABLE.includes(kind) || (kind === 'autre' && !text))) { requestRead(user.id, id, 'local'); res.reading++ }
     if (kind === 'lettre' && !offerId && text.trim().length > 200 && !getLetters(user.id)['']) saveLetter(user.id, '', text.trim())
   }
   revalidatePath('/', 'layout')
@@ -59,27 +60,60 @@ function forgetCv(userId: string, id: string, kind?: DocKind) {
 export async function changeKind(id: string, kind: DocKind) { const u = await requireUser(); if (isKind(kind)) { forgetCv(u.id, id, kind); setDocKind(u.id, id, kind) } revalidatePath('/', 'layout') }
 export async function deleteDoc(id: string) { const u = await requireUser(); forgetCv(u.id, id); removeDoc(u.id, id); revalidatePath('/', 'layout') }
 
-export async function updateProfile(patch: Partial<Profile>) {
+/** Chaque champ est enregistré seul, par son chemin (« hours.mep.pic ») : une lecture en cours n'est pas écrasée. */
+export async function updateProfile(patch: Record<string, unknown>) {
   const u = await requireUser()
-  const known = Object.fromEntries(Object.entries(patch).filter(([k]) => k in emptyProfile))
-  saveProfile(u.id, { ...getProfile(u.id), ...known })
+  editProfile(u.id, p => {
+    const next = structuredClone(p) as Profile & Record<string, any>
+    for (const [path, value] of Object.entries(patch)) {
+      const keys = path.split('.')
+      if (keys[0] === 'sources' || !Object.hasOwn(emptyProfile, keys[0]) || keys.length > 3 || !keys.every(k => /^\w+$/.test(k) && k !== '__proto__')) continue
+      const last = keys.pop()!, to = keys.reduce<any>((o, k) => (o[k] ??= {}), next)
+      if (value === null && keys.length && keys[0] !== 'medical') delete to[last]; else to[last] = value
+      // Une valeur corrigée à la main n'est plus « lue dans une pièce ».
+      for (const s of Object.keys(next.sources)) if (s === path || s.startsWith(`${path}.`)) delete next.sources[s]
+    }
+    return next
+  })
   revalidatePath('/', 'layout')
 }
+/** Le candidat a relu ce qui a été lu dans ses pièces : ces valeurs deviennent les siennes. */
+export async function confirmRead() { const u = await requireUser(); editProfile(u.id, p => ({ ...p, sources: {} })); revalidatePath('/', 'layout') }
+export async function readPiece(id: string, ai: boolean) { const u = await requireUser(); if (!ai || aiReady()) requestRead(u.id, id, ai ? 'ai' : 'local'); revalidatePath('/', 'layout') }
+
+export async function updateMail(offerId: string, mail: Mail | null) {
+  const u = await requireUser()
+  if (offerId && offerId !== 'en' && !offerFor(u.id, offerId)) throw new Error('Offre inconnue')
+  saveMail(u.id, offerId, mail && cleanMail(mail, Object.keys(DOC_KINDS)))
+  revalidatePath('/', 'layout')
+}
+export async function addOperator(c: { name: string; code: string; country: string; email: string }): Promise<string | null> {
+  const u = await requireUser(), name = String(c.name).replace(/[\r\n]/g, ' ').trim().slice(0, 100), email = String(c.email).trim()
+  if (!name) return "Il manque le nom de l'opérateur."
+  if (!isEmail(email)) return "Cette adresse e-mail n'est pas valide."
+  if (listContacts(u.id).some(o => o.email!.toLowerCase() === email.toLowerCase())) return 'Cette adresse est déjà dans ta liste.'
+  if (listContacts(u.id).length >= 500) return 'Ta liste est pleine.'
+  addContact(u.id, { name, code: /^[A-Z0-9]{2,4}$/.test(c.code) ? c.code : '', country: /^[A-Z]{2}$/.test(c.country) ? c.country : '', email })
+  revalidatePath('/', 'layout')
+  return null
+}
+export async function dropOperator(offerId: string) { const u = await requireUser(); removeContact(u.id, offerId); revalidatePath('/', 'layout') }
+
 export async function declare(key: string, value: boolean) {
-  const u = await requireUser(), p = getProfile(u.id)
-  saveProfile(u.id, { ...p, declared: { ...p.declared, [key]: value } })
+  const u = await requireUser()
+  editProfile(u.id, p => ({ ...p, declared: { ...p.declared, [key]: value } }))
   revalidatePath('/', 'layout')
 }
 export async function updateLetter(offerId: string, body: string | null) {
   const u = await requireUser()
-  if (offerId && offerId !== 'en' && !offerById(offerId)) throw new Error('Offre inconnue')
+  if (offerId && offerId !== 'en' && !offerFor(u.id, offerId)) throw new Error('Offre inconnue')
   saveLetter(u.id, offerId, body?.slice(0, 20000) ?? null)
   revalidatePath('/', 'layout')
 }
 
 export async function updateCv(offerId: string, cv: Cv | null) {
   const u = await requireUser()
-  if (offerId && !offerById(offerId)) throw new Error('Offre inconnue')
+  if (offerId && !offerFor(u.id, offerId)) throw new Error('Offre inconnue')
   if (offerId) dropOfferCvFile(u.id, offerId)
   saveCv(u.id, offerId, cv && cleanCv(cv))
   revalidatePath('/', 'layout')
@@ -89,7 +123,7 @@ export async function updateCv(offerId: string, cv: Cv | null) {
 export async function askTailoring(offerIds: string[]) {
   const u = await requireUser(), profile = getProfile(u.id)
   if (!aiReady() || !getCvs(u.id)['']) return
-  for (const id of offerIds) { const o = offerById(id); if (o && evaluate(o, profile).state === 'eligible') requestProposal(u.id, id) }
+  for (const id of offerIds) { const o = offerFor(u.id, id); if (o && evaluate(o, profile).state === 'eligible') requestProposal(u.id, id) }
   revalidatePath('/', 'layout')
 }
 /** Le candidat valide la proposition, après l'avoir corrigée s'il le veut. */
@@ -113,11 +147,10 @@ export async function sendInput(applicationId: string, input: LiveInput) {
 export async function apply(offerIds: string[], mandate: boolean) {
   const u = await requireUser()
   if (!mandate) return
-  const profile = getProfile(u.id), docs = listDocs(u.id)
+  const profile = getProfile(u.id), docs = listDocs(u.id), mails = getMails(u.id)
   for (const id of offerIds) {
-    const offer = offerById(id)
-    if (!offer || offer.status === 'fermee' || evaluate(offer, profile).state !== 'eligible') continue
-    if (offer.documents.some(k => k !== 'lettre' && !pickDoc(docs, k, id))) continue
+    const offer = offerFor(u.id, id)
+    if (!offer || !canApply(offer, profile, docs, mails)) continue
     createApplication(u.id, id)
     dropProposal(u.id, id)
   }

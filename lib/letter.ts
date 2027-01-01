@@ -25,14 +25,14 @@ I am available for an interview or assessment at your convenience.
 {prenom} {nom}`
 
 export const baseLetter = (letters: Record<string, string>, lang: 'fr' | 'en') => letters[lang === 'fr' ? '' : 'en'] ?? (lang === 'fr' ? FR : EN)
-export const letterLang = (o: Pick<Offer, 'country'>) => (o.country === 'FR' ? 'fr' : 'en')
+export const letterLang = (o: Pick<Offer, 'country'>) => (['FR', 'BL', 'MF', 'GP', 'MQ', 'GF', 'RE', 'YT', 'PM', 'NC', 'PF', 'WF', 'MC'].includes(o.country) ? 'fr' : 'en')
 
 export function letterFor(letters: Record<string, string>, offer: Offer, p: Profile) {
   if (letters[offer.id] !== undefined) return letters[offer.id]
   const fr = letterLang(offer) === 'fr'
   const values: Record<string, string> = {
     compagnie: offer.airline, poste: fr ? offer.title : offer.titleEn, prenom: p.firstName, nom: p.lastName,
-    heures: p.totalHours === null ? '' : String(p.totalHours),
+    heures: p.totalHours === null ? '' : p.totalHours.toLocaleString(fr ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 1 }),
     licence: p.licences.map(l => `${l.type} ${l.authority}`).join(fr ? ' et ' : ' and '),
     formation: p.training === 'integrated' ? (fr ? 'intégrée' : 'integrated') : p.training === 'modular' ? (fr ? 'modulaire' : 'modular') : (fr ? 'de pilote professionnel' : 'commercial pilot'),
   }

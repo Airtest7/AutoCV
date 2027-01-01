@@ -2,12 +2,11 @@ import Link from 'next/link'
 import { Tracking } from '../../components/Tracking'
 import { Shell, TestMode } from '../../components/Shell'
 import { requireUser } from '../../lib/auth'
-import { listApplications } from '../../lib/db'
-import { offerById } from '../../lib/offers'
+import { getSent, listApplications, offerFor } from '../../lib/db'
 
 export default async function Page() {
-  const user = await requireUser()
-  const apps = listApplications(user.id).flatMap(a => { const o = offerById(a.offerId); return o ? [{ ...a, code: o.code, airline: o.airline, title: o.title, url: o.url }] : [] })
+  const user = await requireUser(), sent = getSent(user.id)
+  const apps = listApplications(user.id).flatMap(a => { const o = offerFor(user.id, a.offerId); return o ? [{ ...a, code: o.code, airline: o.airline, title: o.title, url: o.url, sent: sent[a.id] ?? null }] : [] })
   return (
     <Shell userId={user.id} at="candidatures">
       <div className="tete"><h1>Tes candidatures</h1>{!apps.length && <p>Rien pour l'instant. <Link href="/offres">Choisis tes offres</Link> et les agents s'en chargent.</p>}</div>

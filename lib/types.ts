@@ -1,32 +1,75 @@
-export type LicenceType = 'CPL' | 'ATPL' | 'MPL'
-export type Licence = { type: LicenceType; authority: string }
-export type Flag = 'meIr' | 'atplTheory' | 'uprt' | 'medical1'
+export type LicenceType = 'PPL' | 'CPL' | 'ATPL' | 'MPL'
+export type Licence = { type: LicenceType; authority: string; number?: string }
+export type Flag = 'atplTheory' | 'uprt'
+
+/** Répartition des heures, comme dans un carnet : chaque case ne se compte qu'une fois. */
+export const HOUR_ROWS = {
+  sep: { label: 'Monomoteur piston', short: 'SEP', me: false, turbine: false, jet: false, cs25: false },
+  set: { label: 'Monomoteur turbine', short: 'SET', me: false, turbine: true, jet: false, cs25: false },
+  mep: { label: 'Multimoteur piston', short: 'MEP', me: true, turbine: false, jet: false, cs25: false },
+  tp23: { label: 'Bi-turbopropulseur', short: 'CS-23', me: true, turbine: true, jet: false, cs25: false },
+  tp25: { label: 'Bi-turbopropulseur', short: 'CS-25', me: true, turbine: true, jet: false, cs25: true },
+  jet23: { label: 'Jet', short: 'CS-23', me: true, turbine: true, jet: true, cs25: false },
+  jet25: { label: 'Jet', short: 'CS-25', me: true, turbine: true, jet: true, cs25: true },
+} as const
+export type HourRow = keyof typeof HOUR_ROWS
+export const HOUR_COLS = { pic: 'CDB', picus: 'PICUS', sic: 'Copilote', dual: 'Double', other: 'Autre' } as const
+export type HourCol = keyof typeof HOUR_COLS
+/** Conditions de vol : ces heures recoupent la répartition, elles ne s'y ajoutent pas. */
+export const EXTRAS = {
+  ifr: 'IFR', night: 'Nuit', xc: 'Navigation', multiCrew: 'Équipage multiple', instructor: 'Instructeur', recent12: '12 derniers mois', recent90: '90 derniers jours', sim: 'Simulateur (FNPT, FFS)',
+} as const
+export type Extra = keyof typeof EXTRAS
+
+export const RATINGS = {
+  sepLand: 'SEP terre', sepSea: 'SEP hydravion', mepLand: 'MEP terre', mepSea: 'MEP hydravion', set: 'SET', tmg: 'TMG', night: 'Vol de nuit', pbn: 'PBN',
+  fi: 'FI(A)', cri: 'CRI', iri: 'IRI', tri: 'TRI', sfi: 'SFI', fe: 'Examinateur', aerobatic: 'Voltige', tow: 'Remorquage', mountain: 'Montagne', drop: 'Largage', tailwheel: 'Train classique',
+} as const
+export type Rating = keyof typeof RATINGS
+
+/** Codes de MED.B.001 (règlement EASA Aircrew). */
+export const MED_LIMITS: Record<string, string> = {
+  TML: 'Durée de validité réduite', VDL: 'Correction pour la vision de loin', VML: 'Verres multifocaux', VNL: 'Correction pour la vision de près', CCL: 'Lentilles de contact',
+  VCL: 'De jour seulement (vision des couleurs)', RXO: 'Examens ophtalmologiques spécialisés', SIC: 'Examens médicaux particuliers', HAL: 'Aides auditives', APL: 'Prothèse', AHL: 'Commandes manuelles',
+  OML: 'Avec un copilote qualifié', OCL: 'Copilote uniquement', OSL: 'Avec un pilote de sécurité', OPL: 'Sans passagers', ORL: 'Pilote de sécurité si passagers', OAL: 'Type d’avion précisé', SSL: 'Restriction particulière',
+}
+export type Medical = { cls: '1' | '2' | '3' | 'lapl' | 'none' | null; expires: string; expiresSingle: string; limits: string[] }
+export type TypeRating = { name: string; cs: '23' | '25' | ''; pic: number | null; sic: number | null; last: string; valid: boolean }
 
 export type Profile = {
   firstName: string; lastName: string; email: string; phone: string
   birthDate: string; city: string; country: string
   nationalities: string[]; rightToWork: string[]
-  licences: Licence[]
-  meIr: boolean | null; atplTheory: boolean | null; uprt: boolean | null; medical1: boolean | null
+  licences: Licence[]; ratings: Rating[]
+  ir: 'none' | 'se' | 'me' | null; irExpires: string
+  atplTheory: boolean | null; atplAverage: number | null; uprt: boolean | null
   mcc: 'none' | 'mcc' | 'aps' | null
+  medical: Medical
   training: 'integrated' | 'modular' | null
   totalHours: number | null; picHours: number | null
-  languages: Record<string, number>
+  hours: Partial<Record<HourRow, Partial<Record<HourCol, number>>>>
+  extras: Partial<Record<Extra, number>>
+  types: TypeRating[] | null
+  languages: Record<string, number>; englishExpires: string
   education: 'none' | 'bac' | 'bachelor' | null
   heightCm: number | null
+  available: string; relocate: boolean | null
   /** Réponses aux questions propres à une compagnie, réutilisées partout. */
   declared: Record<string, boolean>
+  /** Champs remplis par une lecture automatique, avec la pièce d'où ils viennent. Une saisie du candidat retire la marque. */
+  sources: Record<string, { name: string; kind: DocKind }>
 }
 
 export const emptyProfile: Profile = {
   firstName: '', lastName: '', email: '', phone: '', birthDate: '', city: '', country: '',
-  nationalities: [], rightToWork: [], licences: [],
-  meIr: null, atplTheory: null, uprt: null, medical1: null, mcc: null, training: null,
-  totalHours: null, picHours: null, languages: {}, education: null, heightCm: null, declared: {},
+  nationalities: [], rightToWork: [], licences: [], ratings: [],
+  ir: null, irExpires: '', atplTheory: null, atplAverage: null, uprt: null, mcc: null, medical: { cls: null, expires: '', expiresSingle: '', limits: [] }, training: null,
+  totalHours: null, picHours: null, hours: {}, extras: {}, types: null,
+  languages: {}, englishExpires: '', education: null, heightCm: null, available: '', relocate: null, declared: {}, sources: {},
 }
 
 export const DOC_KINDS = {
-  cv: 'CV', lettre: 'Lettre de motivation', licence: 'Licence', medical: 'Certificat médical classe 1',
+  cv: 'CV', lettre: 'Lettre de motivation', licence: 'Licence', medical: 'Certificat médical',
   carnet: 'Carnet de vol', mcc: 'Attestation MCC', uprt: 'Attestation UPRT', atpl: 'Résultats ATPL théorique',
   passeport: 'Passeport', ecole: "Rapport de l'école", anglais: "Niveau d'anglais", diplome: 'Diplôme',
   heures: "Attestation d'heures", qualification: 'Qualification de type', incident: 'Attestation sans accident ni incident',
@@ -34,11 +77,19 @@ export const DOC_KINDS = {
 } as const
 export type DocKind = keyof typeof DOC_KINDS
 
+export type Metric = 'total' | 'pic' | 'se' | 'me' | 'picMe' | 'turbine' | 'picTurbine' | 'jet' | 'cs23' | 'cs25' | Extra
+
 export type Criterion =
   | { t: 'licence'; types: LicenceType[]; authorities?: string[] }
   | { t: 'flag'; field: Flag }
   | { t: 'mcc' }
-  | { t: 'hours'; min: number }
+  | { t: 'ir'; me: boolean }
+  /** single : vol monopilote, donc incompatible avec OML et OCL. */
+  | { t: 'medical'; cls?: '2'; single?: boolean }
+  | { t: 'hours'; min: number; of?: Metric }
+  | { t: 'type'; names: string[]; pic?: number }
+  | { t: 'cs25' }
+  | { t: 'rating'; any: Rating[] }
   | { t: 'hoursByTraining'; integrated: number; modular: number }
   | { t: 'pic'; integrated: number; modular: number }
   | { t: 'language'; code: string; level: number }
@@ -55,6 +106,10 @@ export type Offer = {
   url: string; checkedAt: string
   status: 'ouverte' | 'a_confirmer' | 'fermee'
   criteria: Criterion[]; documents: DocKind[]; note?: string
+  /** Adresse publiée par l'opérateur pour recevoir les candidatures : tout part alors par e-mail. */
+  email?: string
+  /** Opérateur ajouté par le candidat lui-même. */
+  own?: boolean
 }
 
 export type AppStatus = 'queued' | 'running' | 'needs_you' | 'submitted' | 'failed'

@@ -21,11 +21,11 @@ export function Pieces({ docs, sections, coverage }: { docs: Doc[]; sections: Se
     setFailed([]); setResult(null)
     start(async () => {
       // Un envoi par fichier : une pièce refusée ne bloque pas les autres.
-      const sum: DropResult = { added: [], refused: [], filled: [] }, lost: string[] = []
+      const sum: DropResult = { added: [], refused: [], filled: [], reading: 0 }, lost: string[] = []
       for (const f of all) {
         if (f.size > MAX) { sum.refused.push({ name: f.name, why: 'plus de 10 Mo' }); continue }
         const form = new FormData(); form.append('files', f); if (kind) form.append('kind', kind)
-        try { const r = await dropFiles(form); sum.added.push(...r.added); sum.refused.push(...r.refused); sum.filled.push(...r.filled) } catch { lost.push(f.name) }
+        try { const r = await dropFiles(form); sum.added.push(...r.added); sum.refused.push(...r.refused); sum.filled.push(...r.filled); sum.reading += r.reading } catch { lost.push(f.name) }
       }
       setResult(sum); setFailed(lost)
     })
@@ -72,7 +72,7 @@ export function Pieces({ docs, sections, coverage }: { docs: Doc[]; sections: Se
           <span className="petit gris">Le site range chaque fichier à sa place. PDF, JPG ou PNG, 10 Mo maximum.</span>
         </label>
         <div aria-live="polite" className="petit" style={{ padding: '0 4px' }}>
-          {result && result.added.length > 0 && <p>{result.added.length === 1 ? '1 pièce ajoutée.' : `${result.added.length} pièces ajoutées.`}{result.filled.length > 0 && <> Ton CV a complété ton profil. <Link href="/dossier/profil">Vérifier le profil</Link></>}</p>}
+          {result && result.added.length > 0 && <p>{result.added.length === 1 ? '1 pièce ajoutée.' : `${result.added.length} pièces ajoutées.`}{result.filled.length > 0 && <> Ton CV a complété ton profil. <Link href="/dossier/profil">Vérifier le profil</Link></>}{result.reading > 0 && <> {result.reading > 1 ? `${result.reading} pièces sont` : 'Une pièce est'} en cours de lecture pour remplir ton profil. <Link href="/dossier/profil">Voir</Link></>}</p>}
           {result?.refused.map(r => <p className="ko" key={r.name}>{r.name} n'a pas été ajouté : {r.why}.</p>)}
           {failed.map(n => <p className="ko" key={n}>{n} n'est pas passé. Dépose-le à nouveau.</p>)}
         </div>
