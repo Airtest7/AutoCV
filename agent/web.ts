@@ -51,10 +51,11 @@ export const get: Get = async (url, init = {}) => {
 }
 
 /** Certaines pages n'existent qu'une fois leur script exécuté : on les ouvre alors dans un vrai navigateur. */
+const PAGES = Number(process.env.COLLECT_PAGES) || 4
 let drawing = 0
 export async function draw(browser: Browser | null, url: string): Promise<Fetched | null> {
   if (!browser || !(await mayRead(url))) return null
-  while (drawing >= 4) await wait(200)
+  while (drawing >= PAGES) await wait(200)
   drawing++
   const page = await within(10_000, browser.newPage({ userAgent: AGENT })).catch(() => null)
   try {

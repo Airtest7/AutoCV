@@ -49,7 +49,7 @@ async function open(lead: Lead, browser: Browser | null): Promise<Found | null> 
 
 /** Services publics de l'emploi : l'employeur vient de l'annonce. */
 const PUBLIC: Ats[] = ['eures', 'jobtech', 'jobbank', 'findajob']
-type Result = { offers: Offer[]; more: Source[]; contact?: { url?: string; email?: string; ask?: Address['ask'] } }
+type Result = { offers: Offer[]; more: Source[]; /** Lecture arrêtée par le temps : les offres déjà connues ne sont pas effacées. */ partial?: boolean; contact?: { url?: string; email?: string; ask?: Address['ask'] } }
 async function readBoard(s: Source, who: Who, browser: Browser | null, today: string): Promise<Result> {
   if (s.ats === 'page') return readPage(s.id, who, browser, today)
   // Certains sites n'ouvrent leur liste qu'à un navigateur, qui garde leurs cookies.
@@ -62,10 +62,12 @@ async function readBoard(s: Source, who: Who, browser: Browser | null, today: st
 /** Site d'une compagnie : annonces sur place, listes connues qu'il cite, pages « offres » un clic plus loin, et adresse où écrire. */
 export async function readPage(start: string, who: Who, browser: Browser | null, today: string, read: Get = get): Promise<Result> {
   const more = new Map<string, Source>(), leads = new Map<string, Lead>(), offers: Offer[] = [], done = new Set<string>(), mails: Address[] = [], calls: { url: string; body: string }[] = []
+  // Un site lent rend ce qu'il a donné, au lieu de tout perdre.
+  const began = Date.now(), late = (s: number) => Date.now() - began > s * 1000; let partial = false
   const careers: { url: string; rank: number }[] = []
   const add = (r: Raw) => { const o = toOffer(r, who, today); if (o) offers.push(o) }, hiring = () => mails.some(m => m.ask === 0)
   const visit = async (url: string, depth: number, role: 'home' | 'careers' | 'contact'): Promise<void> => {
-    if (done.has(url) || done.size > 8) return; done.add(url)
+    if (done.has(url) || done.size > 8) return; if (depth && late(90)) { partial = true; return } done.add(url)
     let r = await read(url).catch(e => { if (depth === 0 && /robots/.test(String(e))) throw e; return null })
     const look = (f: Fetched) => {
       mails.push(...emailsIn(f.body, f.url))
@@ -100,7 +102,7 @@ export async function readPage(start: string, who: Who, browser: Browser | null,
   }
   await visit(start, 0, who.home ? 'home' : 'careers')
   const seen = new Set(offers.map(o => o.url))
-  for (const raw of await Promise.all([...leads.values()].slice(0, 40).filter(l => !seen.has(l.url)).map(l => open(l, browser)))) {
+  for (const raw of await Promise.all([...leads.values()].slice(0, 40).filter(l => !seen.has(l.url)).map(l => within(Math.max(1000, 160_000 - (Date.now() - began)), open(l, browser)).catch(() => { partial = true; return null })))) {
     if (!raw) continue
     const text = plainText(raw.text); if (text.length < 300 || !AD.test(text)) continue
     // « Pilots » tout court est souvent une rubrique : on ne garde la page que si elle pose de vraies conditions d'heures ou de licence.
@@ -113,7 +115,7 @@ export async function readPage(start: string, who: Who, browser: Browser | null,
   // Pas d'annonce datée, mais une page qui recrute des pilotes en continu : c'est une offre aussi.
   const call = !offers.length && calls.at(-1), to = call ? emailsIn(call.body, call.url).find(m => m.ask === 0) : undefined, o = call && toOffer({ title: 'Pilot, open application', url: call.url, text: call.body }, who, today)
   if (o) offers.push({ ...o, title: 'Pilote, candidature ouverte', country: who.country || o.country, live: { ...o.live!, seat: 'pilot', open: true }, ...(to && { email: to.email }) })
-  return { offers: merge(offers), more: [...more.values()], contact: { ...(careers[0] && { url: careers[0].url }), ...(mails[0] && { email: mails[0].email, ask: mails[0].ask }) } }
+  return { offers: merge(offers), more: [...more.values()], partial: partial as boolean, contact: { ...(careers[0] && { url: careers[0].url }), ...(mails[0] && { email: mails[0].email, ask: mails[0].ask }) } }
 }
 
 // Une annonce change vite, l'accueil d'une compagnie presque jamais : il n'est relu qu'une fois par semaine.
@@ -139,8 +141,8 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
       if (at >= queue.length) { if (!busy) return; await wait(150); continue }
       const { s, who } = queue[at++], key = keyOf(s); busy++
       try {
-        const r = await within(180_000, readBoard(s, who, browser, today))
-        savePostings(key, who.name, r.offers); if (who.listed && r.contact) { saveCompanies([{ name: who.name, code: who.code, country: who.country, ...r.contact }]); if (r.contact.email) report.emails++ }
+        const r = await within(200_000, readBoard(s, who, browser, today))
+        savePostings(key, who.name, r.offers, r.partial); if (who.listed && r.contact) { saveCompanies([{ name: who.name, code: who.code, country: who.country, ...r.contact }]); if (r.contact.email) report.emails++ }
         if (r.more.length) { const end = queue.splice(at); for (const m of r.more) if (!read.has(keyOf(m))) push(m, who); queue.push(...end) }
         report.offers += r.offers.length; report.found.push({ key, name: who.name, n: r.offers.length })
       } catch (e) { const cause = ((e as Error).cause as { code?: string; message?: string } | undefined), error = `${(e as Error).message}${cause ? ` (${cause.code ?? cause.message})` : ''}`.slice(0, 120); noteSource(key, who.name, 0, error); report.failed++; report.found.push({ key, name: who.name, n: 0, error }) }

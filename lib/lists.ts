@@ -11,10 +11,10 @@ export function brand(raw: string): string {
   const other = s.match(/\b(?:d\/?b\/?a|o\/a|coba?|c\.o\.b\.?|trading as|t\/a)\b\.?:?\s*(.+)$/i)
   if (other) s = other[1].replace(/\)\s*$/, '')
   s = s.split(/\s\/\s/)[0].replace(/\((?:f\/?k\/?a|formerly|ex)\b[^)]*\)?.*$/i, '').replace(/\([^)]*\)?\s*$/, '').replace(/^["“]|["”]$/g, '')
-  for (let old = ''; old !== s;) { old = s; s = s.replace(LEGAL, ' ').replace(/[\s,.&-]+$/, '').replace(/\s+/g, ' ').trim() }
+  for (let old = ''; old !== s;) { old = s; s = s.replace(LEGAL, ' ').replace(/\([^)]*\)?\s*$/, '').replace(/[\s,.&-]+$/, '').replace(/\s+/g, ' ').trim() }
   if (!s.includes('(')) s = s.replace(/\)+$/, '').trim()
   // Tout en capitales : on revient à une écriture normale, sauf pour les sigles.
-  if (!/[a-z]/.test(s)) s = s.split(' ').map((w, i) => (w.length <= 3 && (!/[AEIOUY]/.test(w) || /^(?:USA|UK|EU|ABX|AIS|ASI|IFL|AVA)$/.test(w)) ? w : /\d/.test(w) ? w : i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w.toLowerCase().replace(/(^|[-'’./(])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/['’]S\b/, '’s'))).join(' ')
+  if (!/[a-z]/.test(s)) s = s.split(' ').map((w, i) => (w.length <= 3 && (!/[AEIOUY]/.test(w) || /^(?:USA|UK|EU|ABX|AIS|ASI|IFL|AVA)$/.test(w)) ? w : /^\d+(?:ST|ND|RD|TH)$/.test(w) ? w.toLowerCase() : /\d/.test(w) ? w : i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w.toLowerCase().replace(/(^|[-'’./(])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/['’]S\b/, '’s'))).join(' ')
   return s || raw.trim()
 }
 
@@ -42,6 +42,8 @@ export function sheet(file: Buffer): string[][] {
     return Array.from(line, x => x ?? '')
   })
 }
+/** « Martin, Paul R » : un particulier inscrit sous son nom n'est pas une compagnie à démarcher. */
+const isPerson = (n: string) => /^[\p{L}'’-]+(?: (?:Jr|Sr|I{2,3}))?\.?, \p{L}/u.test(n) && !/\b(?:air|avia\w*|flight\w*|fly\w*|jets?|charters?|wings?|aero\w*|services?)\b/i.test(n)
 /** FAA, Part 135 : une ligne par avion. Ceux qui ne volent qu'en hélicoptère sont laissés de côté quand la liste le dit. */
 export function faa(rows: string[][]): Listed[] {
   const head = rows.findIndex(r => r.some(c => /operator|certificate holder|air carrier|company|^name$/i.test(c)) && r.filter(Boolean).length > 1); if (head < 0) return []
@@ -49,7 +51,7 @@ export function faa(rows: string[][]): Listed[] {
   const name = col(/(?:operator|holder|carrier|company).*name/i, /^(?:operator|certificate holder|air carrier|company)/i, /operator|holder|name/i), dba = col(/dba|doing business/i), model = col(/make.*model|aircraft.*(?:model|type|m\/m)|model|^aircraft/i), planes = new Map<string, string[]>()
   for (const r of rows.slice(head + 1)) { const n = (dba >= 0 && r[dba]?.length > 2 && !/^n\/?a$/i.test(r[dba]) ? r[dba] : r[name]) ?? ''; if (n.length > 2) planes.set(n, [...(planes.get(n) ?? []), model >= 0 ? r[model] ?? '' : '']) }
   const rotor = /^(?:BHT|EC[- ]?1|EC\d{3}|AS[- ]?3|AS3\d\d|R-?(?:22|44|66)|ROBINSON|MD[- ]?(?:5|6|9)|MBB|BK[- ]?117|S-?(?:61|64|70|76|92)|AW[- ]?1|A-?1[01]9|H-?1[2-7]\d|HUGHES|BELL|SIKORSKY|EUROCOPTER|AIRBUS HELI|AGUSTA|LEONARDO|\d{3}[A-Z]?-?(?:B2|B3)|20[56][A-Z]|212|407|412|429|505)/i
-  return [...planes].filter(([n, m]) => !/heli(?:copter)?s?\b|rotor/i.test(n) && (!m.some(Boolean) || m.some(x => x && !rotor.test(x)))).map(([n]) => ({ name: brand(n), country: 'US' }))
+  return [...planes].filter(([n, m]) => !/heli(?:copter)?s?\b|rotor/i.test(n) && (!m.some(Boolean) || m.some(x => x && !rotor.test(x)))).map(([n]) => ({ name: brand(n), country: 'US' })).filter(c => !isPerson(c.name))
 }
 
 const WEB = /(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|co\.uk|uk|aero|net|org|eu|ca|info|biz|fr|de|je|gg|im|scot|wales|cymru|flights|air)(?:\/\S*)?/i

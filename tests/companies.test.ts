@@ -11,7 +11,7 @@ test('noms des listes officielles', () => {
   assert.equal(brand('2 EXCEL AVIATION LIMITED'), '2 Excel Aviation'); assert.equal(brand('NHV GROUP S.A.'), 'NHV Group'); assert.equal(brand('Binter Canarias, S.A.'), 'Binter Canarias')
 })
 test('listes FAA, CAA et Canada', () => {
-  assert.deepEqual(faa([['Part 135'], ['CFR', 'Name', 'Aircraft M/M/S', 'Registration No.'], ['135', 'ACME AIR LLC', 'CE-208B', 'N1'], ['135', 'ACME AIR LLC', 'PC-12', 'N2'], ['135', 'ROTOR CO INC', 'BHT-407-407', 'N3'], ['135', 'SKY HELICOPTERS INC', 'CE-172', 'N4']]), [{ name: 'Acme Air', country: 'US' }])
+  assert.deepEqual(faa([['Part 135'], ['CFR', 'Name', 'Aircraft M/M/S', 'Registration No.'], ['135', 'ACME AIR LLC', 'CE-208B', 'N1'], ['135', 'ACME AIR LLC', 'PC-12', 'N2'], ['135', 'ROTOR CO INC', 'BHT-407-407', 'N3'], ['135', 'SKY HELICOPTERS INC', 'CE-172', 'N4'], ['135', 'MARTIN, PAUL R', 'CE-172', 'N5']]), [{ name: 'Acme Air', country: 'US' }])
   assert.deepEqual(caa([['35BACROPOLIS AVIATION', '36BN/A', '37Bwww.acropolis-aviation.com', '38BAIRBUS A320-200', '39B2363'], ['LIMITED'], ['429BHELICENTRE LIVERPOOL', '430BSee: KINGMOOR', '431BN/A', '432BN/A'], ['424BALPHA', '425BN/A', '426BN/A', '427BROBINSON R44', '428B2236'], ['417BROBINSON R66']]), [{ name: 'Acropolis Aviation', country: 'GB', site: 'https://www.acropolis-aviation.com' }])
   const names = 'Jim Pattison Charters Ltd. dba Pattison AirwaysK.D. Air CorporationKasper Aviation Inc.Keewatin Air LPKenn Borek Air Ltd.Kingston Flying Club'
   assert.deepEqual(cato([[names + 'Zed Air Ltd.'.repeat(8)]]).slice(0, 6).map(c => c.name), ['Pattison Airways', 'K.D. Air', 'Kasper Aviation', 'Keewatin Air', 'Kenn Borek Air', 'Kingston Flying Club'])

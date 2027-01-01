@@ -99,11 +99,11 @@ export const listPostings = (): Offer[] => (db().prepare('SELECT body FROM posti
 /** Les mêmes, avec leur source, pour les emporter sur une autre installation. */
 export const exportPostings = () => (db().prepare('SELECT source, body FROM postings WHERE gone = 0 AND last_seen > ?').all(ago(21)) as Row[]).map(r => ({ source: r.source as string, offer: JSON.parse(r.body) as Offer }))
 /** Range ce qu'une source vient de donner. Ce qu'elle ne montre plus est retiré des offres. */
-export function savePostings(source: string, name: string, offers: Offer[], at = now()) {
+export function savePostings(source: string, name: string, offers: Offer[], partial = false, at = now()) {
   const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET source = excluded.source, body = excluded.body, last_seen = excluded.last_seen, gone = 0')
   db().exec('BEGIN')
   try {
-    db().prepare('UPDATE postings SET gone = 1 WHERE source = ?').run(source)
+    if (!partial) db().prepare('UPDATE postings SET gone = 1 WHERE source = ?').run(source)
     for (const o of offers) put.run(o.id, source, JSON.stringify(o), at, at)
     noteSource(source, name, offers.length, null, at); db().exec('COMMIT')
   } catch (e) { db().exec('ROLLBACK'); throw e }

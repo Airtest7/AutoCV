@@ -20,7 +20,7 @@ import { Upload } from './Upload'
 export type OfferView = Pick<Offer, 'id' | 'code' | 'airline' | 'title' | 'place' | 'url' | 'status' | 'note' | 'checkedAt' | 'email' | 'own'> & {
   /** Candidature ouverte par e-mail : aucun critère annoncé, le candidat choisit d'écrire ou non. */ open: boolean
   mail: Mail | null; ownMail: boolean; lines: Line[]; asked: DocKind[]
-  checks: Criterion[]; missing: DocKind[]; letter: string; ownLetter: boolean; cv: Cv | null; file: { id: string; name: string; own: boolean } | null; proposal: ProposalState | null
+  checks: Criterion[]; missing: DocKind[]; /** Texte propre à cette offre. Sans lui, c'est la lettre générale. */ letter: string | null; role: string; ownLetter: boolean; cv: Cv | null; file: { id: string; name: string; own: boolean } | null; proposal: ProposalState | null
   /** Critères non remplis : ce qui peut s'acquérir, et ce qui ne dépend pas du candidat. Puis les pièces que la compagnie demandera. */
   lacks: string[]; bars: string[]; proofs: DocKind[]
   letterFile: { id: string; name: string; own: boolean } | null; lang: 'fr' | 'en'; region: string; countryName: string
@@ -35,14 +35,15 @@ const working = (o: OfferView) => o.proposal?.status === 'queued' || o.proposal?
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Tout ce qui concerne une offre : ce qui part, la proposition de l'IA, les critères. */
-function OfferSheet({ o, base, ai, have, extras, mode, onClose }: { have: DocKind[]; extras: Extra[]; mode: MailMode; o: OfferView; base: Cv | null; ai: boolean; onClose: () => void }) {
+function OfferSheet({ o, base, ai, have, extras, mode, models, onClose }: { models: Record<'fr' | 'en', string>; have: DocKind[]; extras: Extra[]; mode: MailMode; o: OfferView; base: Cv | null; ai: boolean; onClose: () => void }) {
   const t = useT(), draft = o.proposal?.status === 'ready' ? o.proposal.proposal : null, editable = (o.group === 'pret' || o.group === 'manque') && !working(o)
+  const general = models[o.lang].replaceAll('{compagnie}', () => o.airline).replaceAll('{poste}', () => o.role), text = o.letter ?? general
   const [tab, setTab] = useState<Tab>(draft || working(o) ? 'cv' : o.mail ? 'mail' : 'criteres')
-  const [cv, setCv] = useState<Cv | null>(draft?.cv ?? o.cv), [letter, setLetter] = useState(draft?.letter ?? o.letter), [mail, setMail] = useState(o.mail)
+  const [cv, setCv] = useState<Cv | null>(draft?.cv ?? o.cv), [letter, setLetter] = useState(draft?.letter ?? text), [mail, setMail] = useState(o.mail)
   const [pending, start] = useTransition(), [error, setError] = useState(false)
   const run = (f: () => Promise<unknown>) => start(async () => { try { await f(); setError(false) } catch { setError(true) } })
-  const dirty = !draft && ((cv !== null && !same(cv, o.cv)) || letter !== o.letter || !same(mail, o.mail))
-  const [typing, setTyping] = useState(o.ownLetter), save = () => run(async () => { if (cv && !same(cv, o.cv)) await updateCv(o.id, cv); if (letter !== o.letter) await updateLetter(o.id, letter); if (mail && !same(mail, o.mail)) await updateMail(o.id, mail) })
+  const dirty = !draft && ((cv !== null && !same(cv, o.cv)) || letter !== text || !same(mail, o.mail))
+  const [typing, setTyping] = useState(o.ownLetter), save = () => run(async () => { if (cv && !same(cv, o.cv)) await updateCv(o.id, cv); if (letter !== text) await updateLetter(o.id, letter); if (mail && !same(mail, o.mail)) await updateMail(o.id, mail) })
   const adapt = ai && base && editable && !draft && o.checks.every(c => c.state === 'ok')
   return (
     <Sheet code={o.code} title={o.airline} subtitle={`${o.title}, ${o.place}`} onClose={onClose} footer={draft
@@ -127,7 +128,7 @@ function Asks({ asks, countries }: { asks: Question[]; countries: { code: string
 }
 
 const SEATS: [string, string, string, Seat[]][] = [['', 'Tous les postes', 'All roles', []], ['fo', 'Copilote et débutant', 'First officer and entry level', ['fo', 'cadet', 'pilot']], ['captain', 'Commandant de bord', 'Captain', ['captain']], ['instructor', 'Instructeur', 'Instructor', ['instructor']]]
-export function Offers({ offers, base, ai, have, test, mode, extras, asks, online, checked, countries, start: query, blank }: { /** Rien dans le dossier : on ne peut encore rien dire au candidat. */ blank: boolean; start: string; countries: { code: string; name: string }[]; asks: Question[]; online: number; checked: string | null; mode: MailMode; extras: Extra[]; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
+export function Offers({ offers, base, ai, have, test, mode, extras, models, asks, online, checked, countries, start: query, blank }: { /** Rien dans le dossier : on ne peut encore rien dire au candidat. */ blank: boolean; start: string; countries: { code: string; name: string }[]; asks: Question[]; online: number; checked: string | null; mode: MailMode; extras: Extra[]; models: Record<'fr' | 'en', string>; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
   const t = useT(), router = useRouter(), [q, setQ] = useState(query), [place, setPlace] = useState(''), [role, setRole] = useState(''), w = plain(q.trim()), seats = SEATS.find(s => s[0] === role)![3]
   // Le tri s'applique aussi à l'envoi : une offre masquée ne part jamais.
   const seen = offers.filter(o => (!place || o.region === place) && (!role || seats.includes(o.seat)) && (!w || plain(`${o.airline} ${o.title} ${o.place} ${o.countryName}`).includes(w))), by = (g: OfferView['group']) => seen.filter(o => o.group === g)
@@ -167,7 +168,7 @@ export function Offers({ offers, base, ai, have, test, mode, extras, asks, onlin
       {sent.length > 0 && <p className="groupe">{t(`${plural(sent.length, 'offre', 'offres')} déjà dans ton suivi.`, `${plural(sent.length, 'job', 'jobs')} already in your tracking.`)} <Link href="/candidatures">{t('Voir tes candidatures', 'See your applications')}</Link></p>}
       {closed.length > 0 && <details className="groupe"><summary>{t('Offres fermées', 'Closed jobs')} ({closed.length})</summary><More items={closed} render={row} /></details>}
       {no.length > 0 && <details className="groupe" open={!!(w || place) || undefined}><summary>{t('Pas encore pour toi', 'Not for you yet')} ({no.length})</summary><More items={no} render={row} /></details>}
-      {shown && <OfferSheet extras={extras} mode={mode} key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}-${shown.ownMail}-${shown.letterFile?.id}`} have={have} o={shown} base={base} ai={ai} onClose={() => setOpen(null)} />}
+      {shown && <OfferSheet extras={extras} models={models} mode={mode} key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}-${shown.ownMail}-${shown.letterFile?.id}`} have={have} o={shown} base={base} ai={ai} onClose={() => setOpen(null)} />}
       {ready.length > 0 && <div className="action"><span className="petit">{picked.length ? t(`${plural(picked.length, 'offre cochée', 'offres cochées')} sur ${ready.length}`, `${picked.length} of ${ready.length} ticked`) : t('Coche les offres qui t’intéressent', 'Tick the jobs you want')}</span><button className="btn main grand" disabled={!picked.length} onClick={() => setSending(true)}>{t('Postuler', 'Apply')}</button></div>}
       {sending && picked.length > 0 && <Sheet title={mode === 'draft' ? t(`Préparer ${plural(picked.length, 'candidature', 'candidatures')}`, `Prepare ${plural(picked.length, 'application', 'applications')}`) : t(`Envoyer ${plural(picked.length, 'candidature', 'candidatures')}`, `Send ${plural(picked.length, 'application', 'applications')}`)} subtitle={mode === 'test' ? t('Mode test : aucune compagnie ne reçoit ton dossier.', 'Test mode: no airline receives your file.') : mode === 'draft' && letters ? t('Les e-mails arrivent dans tes brouillons. Rien ne part sans toi.', 'The e-mails land in your drafts. Nothing goes out without you.') : undefined} onClose={() => setSending(false)}
         footer={<button className="btn main grand" disabled={(!mandate && !alone) || pending} onClick={() => start(async () => {
