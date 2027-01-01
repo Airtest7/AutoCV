@@ -115,7 +115,7 @@ export type Offer = {
   /** Opérateur ajouté par le candidat lui-même. */
   own?: boolean
   /** Annonce trouvée en ligne par le collecteur. « sure » : elle donne assez de critères pour la comparer au profil. « guess » : seuil d'heures supposé. */
-  live?: { seat: 'fo' | 'captain' | 'cadet' | 'instructor' | 'pilot'; posted?: string; sure: boolean; guess?: boolean; plane?: string }
+  live?: { seat: 'fo' | 'captain' | 'cadet' | 'instructor' | 'pilot'; posted?: string; sure: boolean; guess?: boolean; plane?: string; /** Critères vérifiés à la main. */ checked?: boolean }
 }
 
 export type AppStatus = 'queued' | 'running' | 'needs_you' | 'submitted' | 'failed'

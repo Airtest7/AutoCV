@@ -2,11 +2,13 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, useTransition, type ReactNode } from 'react'
-import { acceptProposal, apply, askTailoring, declare, deleteDoc, rejectProposal, dropOperator, track, updateCv, updateLetter, updateMail } from '../app/actions'
+import { acceptProposal, apply, askTailoring, declare, deleteDoc, rejectProposal, dropOperator, track, updateCv, updateLetter, updateMail, updateProfile } from '../app/actions'
+import type { Question } from '../lib/catalog'
 import { emptyCv, type Cv } from '../lib/cv'
 import type { ProposalState } from '../lib/db'
 import type { Check as Criterion } from '../lib/eligibility'
 import { REGIONS } from '../lib/geo'
+import type { Seat } from '../lib/posting'
 import { DOC_KINDS, type DocKind, type Offer } from '../lib/types'
 import type { Mail } from '../lib/mail'
 import { CvEditor } from './CvEditor'
@@ -21,7 +23,9 @@ export type OfferView = Pick<Offer, 'id' | 'code' | 'airline' | 'title' | 'place
   /** Critères non remplis : ce qui peut s'acquérir, et ce qui ne dépend pas du candidat. Puis les pièces que la compagnie demandera. */
   lacks: string[]; bars: string[]; proofs: DocKind[]
   letterFile: { id: string; name: string; own: boolean } | null; lang: 'fr' | 'en'; region: string; countryName: string
-  group: 'pret' | 'manque' | 'proche' | 'non' | 'fermee' | 'envoyee'
+  /** « verifier » : l'annonce en dit trop peu pour la comparer au profil. */
+  group: 'pret' | 'manque' | 'verifier' | 'proche' | 'non' | 'fermee' | 'envoyee'
+  seat: Seat; live: { fresh: boolean; posted: string | null; guess: boolean; checked: boolean } | null
 }
 type Tab = 'mail' | 'cv' | 'lettre' | 'criteres'
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`
@@ -71,7 +75,8 @@ function OfferSheet({ o, base, ai, have, onClose }: { have: DocKind[]; o: OfferV
           {!draft && o.ownLetter && editable && <div><button className="lien" disabled={pending} onClick={() => run(async () => { await updateLetter(o.id, null); onClose() })}>{t('Revenir à la lettre générale', 'Back to the general letter')}</button></div>}</>)}
       {tab === 'criteres' && <>
         {o.checks.length > 0 && <ul className="liste">{[...o.checks].sort((a, b) => ['ko', 'unknown', 'ok'].indexOf(a.state) - ['ko', 'unknown', 'ok'].indexOf(b.state)).map(c => <li className="reglage" style={{ minHeight: 48 }} key={c.label}><span>{c.label}{c.gap && c.state === 'ko' && <small className="ko" style={{ display: 'block' }}>{c.gap}</small>}</span><span className={`petit ${c.state === 'ok' ? 'ok' : c.state === 'ko' ? 'ko' : 'attente'}`}>{c.state === 'ok' ? t('Rempli', 'Met') : c.state === 'ko' ? t('Non rempli', 'Not met') : t('À préciser', 'To confirm')}</span></li>)}</ul>}
-        <p className="petit gris">{o.note && `${o.note} `}{t('Page consultée le', 'Page checked on')} {t.date(o.checkedAt)}.</p>
+        {o.live && !o.live.checked && <p className="note"><span><b>{t('Critères lus par le site dans l’annonce.', 'Requirements read from the ad by the site.')}</b> {o.live.guess ? t('Elle ne donne pas d’heures : 1 500 h est le seuil habituel pour un commandant de bord. ', 'It gives no hours: 1,500 is the usual minimum for a captain. ') : ''}{t('Jette un œil à l’annonce avant de postuler.', 'Have a quick look at the ad before you apply.')}</span></p>}
+        <p className="petit gris">{o.note && `${o.note} `}{o.live ? `${o.live.posted ? `${t('Publiée le', 'Posted on')} ${t.date(o.live.posted)}. ` : ''}${t('Vue en ligne le', 'Seen online on')} ${t.date(o.checkedAt)}.` : `${t('Page consultée le', 'Page checked on')} ${t.date(o.checkedAt)}.`}</p>
         <div className="ligne"><a className="btn" href={o.url} target="_blank" rel="noreferrer">{t("Voir l'annonce officielle", 'See the official ad')}</a>{o.group !== 'envoyee' && <button className="lien" disabled={pending} onClick={() => run(async () => { await track({ offerId: o.id, airline: o.airline, title: o.title, url: o.url, stage: 'sent', next: '', note: '', sentOn: '' }); onClose() })}>{t("J'ai déjà postulé, suivre", 'I already applied, track it')}</button>}</div></>}
     </Sheet>
   )
@@ -79,34 +84,53 @@ function OfferSheet({ o, base, ai, have, onClose }: { have: DocKind[]; o: OfferV
 
 function Row({ o, picked, onPick, onOpen }: { o: OfferView; picked?: boolean; onPick?: () => void; onOpen: () => void }) {
   const t = useT(), [pending, start] = useTransition(), [error, setError] = useState(false)
-  const unknown = o.checks.filter(c => c.state === 'unknown'), more = unknown.filter(c => !c.ask).length - 4
+  const unknown = o.checks.filter(c => c.state === 'unknown').map(c => c.label), more = unknown.length - 3
   const [cls, state] = working(o) ? ['actif', t("L'IA écrit…", 'AI writing…')] : o.proposal?.status === 'ready' ? ['attente', t('Proposition prête', 'Proposal ready')] : o.proposal?.status === 'error' ? ['ko', t('Adaptation échouée', 'Tailoring failed')]
     : o.group === 'fermee' ? ['gris', t('Fermée', 'Closed')] : o.group !== 'pret' ? ['', ''] : o.cv || o.ownLetter || o.file?.own || o.letterFile?.own ? ['ok', t('Version adaptée', 'Tailored version')] : ['gris', o.ownMail ? t('E-mail personnalisé', 'Custom e-mail') : o.mail ? t('Par e-mail, modèle général', 'By e-mail, general template') : t('CV général', 'General resume')]
   const lacks = [...o.lacks, ...(o.group === 'proche' || o.group === 'non' ? o.missing.map(k => t(DOC_KINDS[k])) : [])]
-  const say = (key: string, v: boolean) => start(async () => { try { await declare(key, v); setError(false) } catch { setError(true) } })
   return (
     <li className="rang offre" style={onPick ? { gridTemplateColumns: 'auto auto minmax(0, 1fr) auto' } : undefined}>
       {onPick && <input type="checkbox" checked={picked} onChange={onPick} aria-label={`${t('Postuler chez', 'Apply to')} ${o.airline}`} />}
       <Tile code={o.code} />
-      <div className="titre"><b>{o.airline}</b><span className="petit gris">{o.title}, {o.place}{o.status === 'a_confirmer' && t('. Ouverture à confirmer', '. Opening to be confirmed')}</span>{state && <span className={`petit ${cls}`}>{state}</span>}
+      <div className="titre"><b>{o.airline}{o.live?.fresh && <span className="neuf">{t('Nouvelle', 'New')}</span>}</b><span className="petit gris">{o.title}{o.place && `, ${o.place}`}{o.status === 'a_confirmer' && t('. Ouverture à confirmer', '. Opening to be confirmed')}</span>{state && <span className={`petit ${cls}`}>{state}</span>}
         {lacks.length > 0 && <span className="petit attente">{t('Il te manque', 'You are missing')}{t.colon}{lacks.join(', ')}</span>}{o.bars.length > 0 && <span className="petit ko">{t('Ne correspond pas', 'Does not match')}{t.colon}{o.bars.join(', ')}</span>}
         {o.group === 'pret' && o.proofs.length > 0 && <span className="petit gris">{t('Pas encore dans ton dossier', 'Not in your file yet')}{t.colon}{o.proofs.map(k => t(DOC_KINDS[k])).join(', ')}</span>}</div>
-      <button className="lien" onClick={onOpen}>{o.group === 'pret' ? (o.proposal?.status === 'ready' ? t('Relire', 'Review') : o.mail ? t("Voir l'e-mail", 'See e-mail') : t('Adapter', 'Tailor')) : t('Détails', 'Details')}<span className="sr">{t.colon}{o.airline}</span></button>
-      {o.group === 'manque' && <div className="suite pile" style={{ gap: 8, gridColumn: '1 / -1', paddingTop: 8 }}>
-        {unknown.filter(c => c.ask).map(c => <div className="ligne" style={{ justifyContent: 'space-between' }} key={c.ask!.key}><span className="petit" style={{ flex: '1 1 240px' }}>{c.ask!.question}</span><span className="ligne" style={{ gap: 8 }}><button className="btn" disabled={pending} onClick={() => say(c.ask!.key, true)}>{t('Oui')}</button><button className="btn" disabled={pending} onClick={() => say(c.ask!.key, false)}>{t('Non')}</button></span></div>)}
-        {unknown.some(c => !c.ask) && <div className="ligne" style={{ justifyContent: 'space-between' }}><span className="petit" style={{ flex: '1 1 240px' }}>{t('À préciser', 'To confirm')}{t.colon}{unknown.filter(c => !c.ask).slice(0, 4).map(c => c.label).join(', ')}{more > 0 && t(` et ${more} ${more > 1 ? 'autres points' : 'autre point'}`, ` and ${more} more`)}</span><Link className="btn" href="/dossier/profil">{t('Compléter mon profil', 'Complete my profile')}</Link></div>}
-        {o.missing.length > 0 && <div className="ligne" style={{ gap: 8 }}><span className="petit">{t('Il te manque', 'You are missing')}{t.colon}</span>{o.missing.map(k => <Upload key={k} kind={k} label={`+ ${t(DOC_KINDS[k])}`} className="btn mini" />)}</div>}
-        {error && <p className="ko petit" role="alert">{t('Réponse non enregistrée. Réessaie.', 'Answer not saved. Try again.')}</p>}
+      {o.group === 'verifier' ? <a className="lien-a" href={o.url} target="_blank" rel="noreferrer">{t("Lire l'annonce", 'Read the ad')}<span className="sr">{t.colon}{o.airline}</span></a> : <button className="lien" onClick={onOpen}>{o.group === 'pret' ? (o.proposal?.status === 'ready' ? t('Relire', 'Review') : o.mail ? t("Voir l'e-mail", 'See e-mail') : t('Adapter', 'Tailor')) : t('Détails', 'Details')}<span className="sr">{t.colon}{o.airline}</span></button>}
+      {o.group === 'manque' && <div className="suite ligne" style={{ gap: 8, gridColumn: '1 / -1' }}>
+        {unknown.length > 0 && <span className="petit gris" style={{ flex: '1 1 240px' }}>{t('À préciser', 'To confirm')}{t.colon}{unknown.slice(0, 3).join(', ')}{more > 0 && t(` et ${more} ${more > 1 ? 'autres points' : 'autre point'}`, ` and ${more} more`)}</span>}
+        {o.missing.map(k => <Upload key={k} kind={k} label={`+ ${t(DOC_KINDS[k])}`} className="btn mini" />)}
       </div>}
     </li>
   )
 }
 
-export function Offers({ offers, base, ai, have, test, real }: { real: boolean; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
-  const t = useT(), router = useRouter(), [q, setQ] = useState(''), [place, setPlace] = useState(''), w = plain(q.trim())
+/** Une liste longue se lit par morceaux. */
+function More({ items, render, step = 15 }: { items: OfferView[]; render: (o: OfferView) => ReactNode; step?: number }) {
+  const t = useT(), [n, setN] = useState(step)
+  return <><ul className="liste">{items.slice(0, n).map(render)}</ul>{items.length > n && <div style={{ textAlign: 'center', marginTop: 12 }}><button className="btn" onClick={() => setN(x => x + 40)}>{t(`Voir les ${items.length - n} autres`, `Show ${items.length - n} more`)}</button></div>}</>
+}
+
+/** Une question à la fois, posée une seule fois, avec ce qu'elle débloque. */
+function Asks({ asks }: { asks: Question[] }) {
+  const t = useT(), [pending, start] = useTransition(), [error, setError] = useState(false), [value, setValue] = useState(''), q = asks[0]
+  useEffect(() => { setValue('') }, [q?.key])
+  if (!q) return null
+  const save = (f: () => Promise<unknown>) => start(async () => { try { await f(); setError(false) } catch { setError(true) } })
+  return (
+    <section className="carte pad demande" aria-live="polite"><div><p className="petit ok">{t(`Concerne ${plural(q.count, 'offre', 'offres')}`, `Affects ${plural(q.count, 'job', 'jobs')}`)}</p><h2>{q.label}</h2></div>
+      <div className="ligne" style={{ gap: 8 }}>{q.kind === 'choix' ? q.options.map(o => <button key={o.label} className="btn" disabled={pending} onClick={() => save(() => (o.patch ? updateProfile(o.patch) : declare(q.key, !!o.declare)))}>{o.label}</button>)
+        : q.kind === 'profil' ? null : <form className="ligne" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); const n = Number(value.replace(/\s/g, '').replace(',', '.')); if (value && (q.kind === 'date' || n >= 0)) save(() => updateProfile({ [q.path]: q.kind === 'date' ? value : n })) }}><input className="saisie" aria-label={q.label} type={q.kind === 'date' ? 'date' : 'text'} inputMode={q.kind === 'nombre' ? 'decimal' : undefined} value={value} onChange={e => setValue(e.target.value)} /><button className="btn main" disabled={pending || !value}>{t('Valider', 'Save')}</button></form>}
+        <Link className={q.kind === 'profil' || (q.kind === 'choix' && q.options.length === 1) ? 'btn' : 'lien-a'} href="/dossier/profil">{q.kind === 'choix' && q.options.length === 1 ? t('Oui, je l’ajoute', 'Yes, add it') : t('Ouvrir mon profil', 'Open my profile')}</Link></div>
+      {error && <p className="ko petit" role="alert">{t('Réponse non enregistrée. Réessaie.', 'Answer not saved. Try again.')}</p>}
+    </section>)
+}
+
+const SEATS: [string, string, string, Seat[]][] = [['', 'Tous les postes', 'All roles', []], ['fo', 'Copilote et débutant', 'First officer and entry level', ['fo', 'cadet', 'pilot']], ['captain', 'Commandant de bord', 'Captain', ['captain']], ['instructor', 'Instructeur', 'Instructor', ['instructor']]]
+export function Offers({ offers, base, ai, have, test, real, asks, online, checked, start: first }: { start: string; asks: Question[]; online: number; checked: string | null; real: boolean; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
+  const t = useT(), router = useRouter(), [q, setQ] = useState(first), [place, setPlace] = useState(''), [role, setRole] = useState(''), w = plain(q.trim()), seats = SEATS.find(s => s[0] === role)![3]
   // Le tri s'applique aussi à l'envoi : une offre masquée ne part jamais.
-  const seen = offers.filter(o => (!place || o.region === place) && (!w || plain(`${o.airline} ${o.title} ${o.place} ${o.countryName}`).includes(w))), by = (g: OfferView['group']) => seen.filter(o => o.group === g)
-  const ready = by('pret'), tracked = ready.filter(o => !o.own), own = ready.filter(o => o.own), missing = by('manque'), near = by('proche'), no = by('non'), closed = by('fermee'), sent = by('envoyee')
+  const seen = offers.filter(o => (!place || o.region === place) && (!role || seats.includes(o.seat)) && (!w || plain(`${o.airline} ${o.title} ${o.place} ${o.countryName}`).includes(w))), by = (g: OfferView['group']) => seen.filter(o => o.group === g)
+  const ready = by('pret'), tracked = ready.filter(o => !o.own), own = ready.filter(o => o.own), missing = by('manque'), vague = by('verifier'), near = by('proche'), no = by('non'), closed = by('fermee'), sent = by('envoyee')
   const [off, setOff] = useState<string[]>(real ? offers.filter(o => o.group === 'pret').filter(o => o.email).map(o => o.id) : []), [mandate, setMandate] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(''), [open, setOpen] = useState<string | null>(null)
   const picked = ready.filter(o => !off.includes(o.id)), letters = real ? picked.filter(o => o.email).length : 0, fresh = picked.filter(o => !o.cv && !o.proposal), unread = picked.filter(o => o.proposal?.status === 'ready').length, busy = offers.some(working), shown = offers.find(o => o.id === open)
   useEffect(() => { if (!busy) return; const timer = setInterval(() => router.refresh(), 2500); return () => clearInterval(timer) }, [busy, router])
@@ -118,20 +142,24 @@ export function Offers({ offers, base, ai, have, test, real }: { real: boolean; 
         <p>{tracked.length ? real ? t('Tu remplis tous les critères. Un e-mail ne part que si tu le coches.', 'You meet every requirement. An e-mail only goes out if you tick it.') : t('Tu remplis tous les critères. Décoche celles qui ne t’intéressent pas.', 'You meet every requirement. Untick the ones you do not want.') : missing.length ? t('Complète les infos ci-dessous pour débloquer tes premières offres.', 'Complete the details below to unlock your first jobs.') : sent.length ? t('Tes candidatures sont déjà entre les mains des agents.', 'Your applications are already with the agents.') : t('Chaque offre te dit ce qu’il te manque. Tu peux aussi écrire à n’importe quelle compagnie.', 'Each job tells you what is missing. You can also write to any operator.')}</p></div>
       {test}
       <div className="ligne recherche"><label className="champ" style={{ flex: '2 1 220px' }}><span className="sr">{t('Rechercher une offre', 'Search jobs')}</span><input type="search" placeholder={t('Compagnie, avion ou lieu', 'Operator, aircraft or place')} value={q} onChange={e => setQ(e.target.value)} /></label>
-        <label className="champ" style={{ flex: '1 1 160px' }}><span className="sr">{t('Région', 'Region')}</span><select value={place} onChange={e => setPlace(e.target.value)}><option value="">{t('Monde entier', 'Worldwide')}</option>{REGIONS.filter(r => offers.some(o => o.region === r)).map(r => <option key={r} value={r}>{t(r)}</option>)}</select></label></div>
+        <label className="champ" style={{ flex: '1 1 160px' }}><span className="sr">{t('Région', 'Region')}</span><select value={place} onChange={e => setPlace(e.target.value)}><option value="">{t('Monde entier', 'Worldwide')}</option>{REGIONS.filter(r => offers.some(o => o.region === r)).map(r => <option key={r} value={r}>{t(r)}</option>)}</select></label>
+        <label className="champ" style={{ flex: '1 1 160px' }}><span className="sr">{t('Poste', 'Role')}</span><select value={role} onChange={e => setRole(e.target.value)}>{SEATS.map(([k, l, e]) => <option key={k} value={k}>{t(l, e)}</option>)}</select></label></div>
+      <p className="petit gris" style={{ margin: '-8px 4px 20px' }}>{t(`${offers.filter(o => !o.own && o.group !== 'fermee').length} offres suivies dans le monde, dont ${online} annonces en ligne.`, `${offers.filter(o => !o.own && o.group !== 'fermee').length} jobs tracked worldwide, ${online} of them live ads.`)} {checked ? t(`Dernière recherche le ${t.date(checked.slice(0, 10))}.`, `Last search on ${t.date(checked.slice(0, 10))}.`) : t('Une recherche est en cours, de nouvelles offres vont apparaître.', 'A search is running, new jobs will show up.')}</p>
+      <Asks asks={asks} />
       {seen.length === 0 && <p className="note"><span>{t('Aucune offre suivie ne correspond.', 'No job matches.')} <Link href="/offres/operateurs">{t("Chercher dans l'annuaire des compagnies", 'Search the operator directory')}</Link></span></p>}
       {ready.length > 0 && (ai && base ? fresh.length > 0 && (
         <div className="carte pad ligne" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
           <div style={{ flex: '1 1 300px' }}><b>{t('Un CV et une lettre par compagnie', 'One resume and letter per airline')}</b><p className="petit gris">{t("L'IA part de tes versions générales, tu relis, puis ça part. Ton CV et ton profil sont envoyés à Claude, d'Anthropic.", 'The AI starts from your general versions, you review, then it goes out. Your resume and profile are sent to Claude, by Anthropic.')}</p></div>
           <button className="btn" disabled={pending} onClick={() => start(async () => { try { await askTailoring(fresh.map(o => o.id)); setError('') } catch { setError(t("L'adaptation n'a pas démarré. Réessaie.", 'Tailoring did not start. Try again.')) } })}>{t(`Adapter ${plural(fresh.length, 'offre', 'offres')}`, `Tailor ${plural(fresh.length, 'job', 'jobs')}`)}</button>
         </div>) : <p className="petit gris" style={{ marginBottom: 16 }}>{ai ? t('Dépose ton CV en PDF pour que l’IA puisse l’adapter à chaque compagnie.', 'Upload your resume as PDF so the AI can tailor it to each airline.') : t("L'adaptation par l'IA n'est pas encore activée sur ce site. Tu peux déjà modifier ton CV et ta lettre pour chaque offre.", 'AI tailoring is not turned on yet on this site. You can already edit your resume and letter for each job.')}</p>)}
-      {tracked.length > 0 && <ul className="liste">{tracked.map(pick)}</ul>}
+      {tracked.length > 0 && <>{tracked.length > 4 && <div style={{ textAlign: 'right' }}><button className="lien petit" onClick={() => setOff(x => (picked.length ? [...new Set([...x, ...ready.map(o => o.id)])] : x.filter(i => !ready.some(o => o.id === i))))}>{picked.length ? t('Tout décocher', 'Untick all') : t('Tout cocher', 'Tick all')}</button></div>}<More items={tracked} render={pick} /></>}
       {own.length > 0 && <section className="groupe"><h2>{t('Tes opérateurs, par e-mail', 'Your operators, by e-mail')}</h2><ul className="liste">{own.map(pick)}</ul></section>}
-      {missing.length > 0 && <section className="groupe"><h2>{t('Presque prêtes', 'Almost ready')}</h2><ul className="liste">{missing.map(row)}</ul></section>}
-      {near.length > 0 && <section className="groupe"><h2>{t('Bientôt à ta portée', 'Within reach soon')}</h2><ul className="liste">{near.map(row)}</ul></section>}
+      {missing.length > 0 && <section className="groupe"><h2>{t('Presque prêtes', 'Almost ready')} ({missing.length})</h2><More items={missing} render={row} /></section>}
+      {near.length > 0 && <section className="groupe"><h2>{t('Bientôt à ta portée', 'Within reach soon')} ({near.length})</h2><More items={near} render={row} step={10} /></section>}
+      {vague.length > 0 && <section className="groupe"><h2>{t('À vérifier toi-même', 'Check these yourself')} ({vague.length})</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Ces annonces ne donnent pas assez de critères pour te dire si tu corresponds.', 'These ads do not give enough requirements to tell whether you match.')}</p><More items={vague} render={row} step={10} /></section>}
       {sent.length > 0 && <p className="groupe">{t(`${plural(sent.length, 'offre', 'offres')} déjà dans ton suivi.`, `${plural(sent.length, 'job', 'jobs')} already in your tracking.`)} <Link href="/candidatures">{t('Voir tes candidatures', 'See your applications')}</Link></p>}
-      {closed.length > 0 && <details className="groupe"><summary>{t('Offres fermées', 'Closed jobs')} ({closed.length})</summary><ul className="liste">{closed.map(row)}</ul></details>}
-      {no.length > 0 && <details className="groupe" open={!!(w || place) || undefined}><summary>{t('Pas encore pour toi', 'Not for you yet')} ({no.length})</summary><ul className="liste">{no.map(row)}</ul></details>}
+      {closed.length > 0 && <details className="groupe"><summary>{t('Offres fermées', 'Closed jobs')} ({closed.length})</summary><More items={closed} render={row} /></details>}
+      {no.length > 0 && <details className="groupe" open={!!(w || place) || undefined}><summary>{t('Pas encore pour toi', 'Not for you yet')} ({no.length})</summary><More items={no} render={row} /></details>}
       {shown && <OfferSheet key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}-${shown.ownMail}-${shown.letterFile?.id}`} have={have} o={shown} base={base} ai={ai} onClose={() => setOpen(null)} />}
       {ready.length > 0 && (
         <div className="action">

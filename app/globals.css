@@ -166,3 +166,8 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 @media (max-width: 700px) { .chiffres { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .btn.mini { min-height: 40px; padding: 0 14px; font-size: .875rem; }
 @media (max-width: 700px) { .fichier:has(select) { flex-wrap: wrap; } .fichier:has(select) a { flex-basis: 100%; } }
+
+/* Offres en ligne */
+.neuf { display: inline-block !important; margin-left: 8px; padding: 1px 8px; border-radius: 9px; background: #e3f4e6; color: var(--vert); font-size: .75rem; font-weight: 600; vertical-align: 2px; }
+.demande { display: grid; gap: 16px; margin-bottom: 24px; } .demande h2 { margin-top: 2px; }
+.saisie { min-height: 44px; width: 170px; padding: 0 14px; border: 1px solid transparent; border-radius: 12px; background: var(--champ); } .saisie:focus { background: var(--carte); border-color: var(--bleu-plein); }

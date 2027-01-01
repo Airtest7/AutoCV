@@ -15,7 +15,7 @@ export type Piece = { id: string; name: string; kind: DocKind; read: ReadState |
 /** Totaux proposés d'un coup d'œil. Chacun se calcule seul dès que les heures par avion sont connues. */
 const TOTALS: [Metric, string, string][] = [['se', 'Monomoteur (SE)', 'Single-engine (SE)'], ['me', 'Multimoteur (ME)', 'Multi-engine (ME)'], ['picMe', 'Multimoteur, CDB', 'Multi-engine PIC'], ['turbine', 'Turbine', 'Turbine'], ['picTurbine', 'Turbine, CDB', 'Turbine PIC (TPIC)'], ['jet', 'Jet', 'Jet'], ['cs23', 'CS-23 et léger', 'CS-23 / Part 23'], ['cs25', 'CS-25', 'CS-25 / Part 25']]
 const ROLES: [Metric, string, string][] = [['sic', 'Copilote', 'Second in command (SIC)'], ['picus', 'PICUS', 'PICUS'], ['dual', 'Double commande', 'Dual received']]
-const GROUPS = [['identite', 'Identité', 'Identity'], ['licences', 'Licences', 'Licences'], ['heures', 'Heures', 'Hours'], ['medical', 'Médical', 'Medical'], ['divers', 'Divers', 'Other']] as const
+const GROUPS = [['identite', 'Identité', 'Identity'], ['licences', 'Licences', 'Licences'], ['heures', 'Heures', 'Hours'], ['medical', 'Médical', 'Medical'], ['divers', 'Langues et dispo', 'Languages and availability']] as const
 type Group = (typeof GROUPS)[number][0]
 
 function Choice<T extends string | boolean>({ label, name, value, options, onPick }: { label: ReactNode; name: string; value: T | null; options: [T, string][]; onPick: (v: T) => void }) {
@@ -41,8 +41,10 @@ function Hours({ value, label, onSave, className }: { value: number | null | und
   }} />
 }
 
-export function ProfileForm({ profile, countries, pieces, ai }: { profile: Profile; countries: Country[]; pieces: Piece[]; ai: boolean }) {
-  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [all, setAll] = useState(false)
+const MAIN_RATINGS: Rating[] = ['sepLand', 'mepLand', 'night', 'pbn', 'fi', 'iri', 'cri', 'tri', 'sfi'], MAIN_LIMITS = ['OML', 'TML', 'VDL', 'VML', 'VNL', 'OCL', 'SIC']
+/** needs : ce que les offres ouvertes à ce profil demandent vraiment. Le reste n'est pas affiché, l'agent le demandera si un formulaire l'exige. */
+export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: string[]; profile: Profile; countries: Country[]; pieces: Piece[]; ai: boolean }) {
+  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [wide, setWide] = useState(false), [codes, setCodes] = useState(false), [all, setAll] = useState(false)
   const busy = pieces.some(x => x.read?.status === 'queued' || x.read?.status === 'running')
   useEffect(() => { if (!busy) return; const timer = setInterval(() => router.refresh(), 1500); return () => clearInterval(timer) }, [busy, router])
   // Une lecture terminée apporte de nouvelles valeurs : on les affiche sans recharger la page.
@@ -121,19 +123,19 @@ export function ProfileForm({ profile, countries, pieces, ai }: { profile: Profi
         {licences.map((l, i) => <div className="liste" key={i}>
           <label className="reglage">{i === 0 ? name(t('Licence'), 'licences') : t('Autre licence', 'Other licence')}<select value={l.type} onChange={e => setLicence(i, { type: e.target.value as LicenceType })}><option value="" disabled>{t('Choisir', 'Choose')}</option>{['PPL', 'CPL', 'ATPL', 'MPL'].map(x => <option key={x} value={x}>{l.authority === 'FAA' ? { PPL: 'Private', CPL: 'Commercial', ATPL: 'ATP', MPL: 'MPL' }[x] : `${x}(A)`}</option>)}</select></label>
           <label className="reglage">{t('Autorité', 'Issuing authority')}<select value={l.authority} onChange={e => setLicence(i, { authority: e.target.value })}><option value="" disabled>{t('Choisir', 'Choose')}</option>{[...new Set([...AUTHORITIES, l.authority])].filter(Boolean).map(a => <option key={a} value={a}>{t(a)}</option>)}</select></label>
-          <label className="reglage">{t('Numéro', 'Number')}<input placeholder={t('Facultatif', 'Optional')} autoComplete="off" value={l.number ?? ''} onChange={e => setLicence(i, { number: e.target.value }, true)} onBlur={() => setLicence(i, {})} /></label>
+          {l.number && <label className="reglage">{t('Numéro', 'Number')}<input placeholder={t('Facultatif', 'Optional')} autoComplete="off" value={l.number ?? ''} onChange={e => setLicence(i, { number: e.target.value }, true)} onBlur={() => setLicence(i, {})} /></label>}
         </div>)}
         {p.licences.length > 0 && <div className="ligne" style={{ marginTop: -12 }}><button type="button" className="lien" onClick={() => setP({ ...p, licences: [...p.licences, { type: '', authority: '' } as unknown as Licence] })}>{t('Ajouter une licence', 'Add a licence')}</button><button type="button" className="lien rouge" onClick={() => save({ licences: p.licences.slice(0, -1).filter(l => l.type && l.authority) })}>{t('Retirer la dernière', 'Remove the last one')}</button></div>}
         <div className="liste">
           <Choice label={why('ir', t('Qualification IR', 'Instrument rating'))} name="ir" value={facts.profile.ir} options={[['none', t('Aucune', 'None')], ['se', 'IR/SE'], ['me', 'IR/ME']]} onPick={v => save({ ir: v })} />
           {p.ir && p.ir !== 'none' && field('irExpires', t('IR valide jusqu’au', 'Instrument rating valid until'), 'date')}
           <Choice label={why('atplTheory', t('ATPL théorique obtenu', 'ATPL theory or ATP written passed'))} name="atplTheory" value={facts.profile.atplTheory} options={YES_NO} onPick={v => save({ atplTheory: v })} />
-          {facts.profile.atplTheory && <label className="reglage">{t('Moyenne ATPL (%)', 'ATPL average (%)')}<Hours label={t('Moyenne ATPL', 'ATPL average')} value={p.atplAverage} onSave={n => save({ atplAverage: n && n <= 100 ? n : null })} /></label>}
+          {p.atplAverage !== null && <label className="reglage">{t('Moyenne ATPL (%)', 'ATPL average (%)')}<Hours label={t('Moyenne ATPL', 'ATPL average')} value={p.atplAverage} onSave={n => save({ atplAverage: n && n <= 100 ? n : null })} /></label>}
           <Choice label={why('mcc', 'MCC')} name="mcc" value={facts.profile.mcc} options={[['none', t('Non', 'No')], ['mcc', 'MCC'], ['aps', 'APS MCC']]} onPick={v => save({ mcc: v })} />
           {yesNo('uprt', t('UPRT avancé', 'Advanced UPRT'))}
-          <Choice label={name(t('Formation', 'Training'), 'training')} name="training" value={p.training} options={[['integrated', t('Intégrée', 'Integrated')], ['modular', t('Modulaire', 'Modular')]]} onPick={v => save({ training: v })} />
+          {(p.training || needs.includes('training')) && <Choice label={name(t('Formation', 'Training'), 'training')} name="training" value={p.training} options={[['integrated', t('Intégrée', 'Integrated')], ['modular', t('Modulaire', 'Modular')]]} onPick={v => save({ training: v })} />}
         </div>
-        <section><h2 className="sous">{name(t('Classes et autres qualifications', 'Classes and other ratings'), 'ratings')}</h2>{chips(t('Qualifications', 'Ratings'), (Object.entries(RATINGS) as [Rating, string][]).map(([k, l]): [Rating, string] => [k, t(l)]), p.ratings, next => save({ ratings: next }))}</section>
+        <section><h2 className="sous">{name(t('Classes et autres qualifications', 'Classes and other ratings'), 'ratings')}</h2>{chips(t('Qualifications', 'Ratings'), (Object.entries(RATINGS) as [Rating, string][]).filter(([k]) => wide || MAIN_RATINGS.includes(k) || p.ratings.includes(k)).map(([k, l]): [Rating, string] => [k, t(l)]), p.ratings, next => save({ ratings: next }))}{!wide && <button type="button" className="lien" onClick={() => setWide(true)}>{t('Autres qualifications', 'Other ratings')}</button>}</section>
         <section><h2 className="sous">{name(t('Qualifications de type', 'Type ratings'), 'types')}</h2>
           <div className="liste"><Choice label={<span>{t('As-tu une qualification de type ?', 'Do you hold a type rating?')}{facts.why.types && <small className="auto">{t('Aucune trouvée dans tes heures. Corrige si besoin.', 'None found in your hours. Change it if needed.')}</small>}</span>} name="types" value={facts.profile.types === null ? null : facts.profile.types.length > 0} options={YES_NO} onPick={v => save({ types: v ? (types.length ? types : [{ name: '', cs: '', pic: null, sic: null, last: '', valid: true }]) : [] })} /></div>
           <datalist id="avions">{AIRCRAFT.filter(a => a.typed).map(a => <option key={a.name} value={a.name} />)}</datalist>
@@ -178,16 +180,17 @@ export function ProfileForm({ profile, countries, pieces, ai }: { profile: Profi
           {p.medical.cls === '1' && <label className="reglage">{name(t('Valide en monopilote avec passagers', 'Valid single-pilot with passengers'), 'medical.expiresSingle')}<input type="date" value={p.medical.expiresSingle} onChange={e => save({ 'medical.expiresSingle': e.target.value })} /></label>}
         </div>
         <section><h2 className="sous">{name(t('Restrictions', 'Limitations'), 'medical.limits')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Coche les codes inscrits sur ton certificat. Aucun code : ne coche rien.', 'Tick the codes printed on your certificate. No code, tick nothing. FAA certificates: skip this.')}</p>
-          <div className="liste">{Object.entries(MED_LIMITS).filter(([c]) => p.medical.cls !== '1' || !['OSL', 'OPL', 'ORL'].includes(c)).map(([c, label]) => <label className="reglage" style={{ minHeight: 52, cursor: 'pointer' }} key={c}><span><b>{c}</b> <span className="gris">{t(label)}</span></span><input type="checkbox" checked={p.medical.limits.includes(c)} onChange={e => save({ 'medical.limits': e.target.checked ? [...p.medical.limits, c] : p.medical.limits.filter(x => x !== c) })} /></label>)}</div>
+          <div className="liste">{Object.entries(MED_LIMITS).filter(([c]) => (p.medical.cls !== '1' || !['OSL', 'OPL', 'ORL'].includes(c)) && (codes || MAIN_LIMITS.includes(c) || p.medical.limits.includes(c))).map(([c, label]) => <label className="reglage" style={{ minHeight: 52, cursor: 'pointer' }} key={c}><span><b>{c}</b> <span className="gris">{t(label)}</span></span><input type="checkbox" checked={p.medical.limits.includes(c)} onChange={e => save({ 'medical.limits': e.target.checked ? [...p.medical.limits, c] : p.medical.limits.filter(x => x !== c) })} /></label>)}</div>
+          {!codes && <button type="button" className="lien" onClick={() => setCodes(true)}>{t('Autres codes', 'Other codes')}</button>}
           {p.medical.limits.some(l => l === 'OML' || l === 'OCL') && <p className="petit gris" style={{ padding: '10px 4px' }}>{t(`Avec ${p.medical.limits.includes('OCL') ? 'OCL' : 'OML'}, les postes monopilotes sont écartés. Les postes en équipage restent ouverts.`, `With ${p.medical.limits.includes('OCL') ? 'OCL' : 'OML'}, single-pilot jobs are ruled out. Multi-crew jobs stay open.`)}</p>}
         </section></>}
 
       {tab === 'divers' && <>
-        <section><h2 className="sous">{t('Langues')}</h2><div className="liste">{langs.map(level)}{p.languages.en >= 4 && field('englishExpires', t('Anglais valide jusqu’au', 'English valid until'), 'date')}
+        <section><h2 className="sous">{t('Langues')}</h2><div className="liste">{langs.map(level)}{p.englishExpires && field('englishExpires', t('Anglais valide jusqu’au', 'English valid until'), 'date')}
           <div className="reglage"><select aria-label={t('Ajouter une langue', 'Add a language')} value="" onChange={e => save({ [`languages.${e.target.value}`]: 4 })} style={{ textAlign: 'left', textAlignLast: 'left', color: 'var(--bleu)', maxWidth: '100%' }}><option value="">{t('Ajouter une langue', 'Add a language')}</option>{Object.entries(LANG).filter(([c]) => !langs.includes(c)).map(([c, l]) => <option key={c} value={c}>{t(l)}</option>)}</select></div></div></section>
-        <section><h2 className="sous">{t('Disponibilité et autres', 'Availability and other')}</h2><div className="liste">{field('available', t('Disponible à partir du', 'Available from'), 'date')}{yesNo('relocate', t('Prêt à déménager', 'Willing to relocate'))}
-          <Choice label={t('Études', 'Education')} name="education" value={p.education} options={[['none', t('Sans bac', 'No diploma')], ['bac', t('Bac', 'High school')], ['bachelor', t('Bac+3', 'Bachelor’s')]]} onPick={v => save({ education: v })} />
-          <label className="reglage">{t('Taille (cm)', 'Height (cm)')}<Hours label={t('Taille en centimètres', 'Height in centimetres')} value={p.heightCm} onSave={n => save({ heightCm: n })} /></label></div></section></>}
+        <section><h2 className="sous">{t('Disponibilité', 'Availability')}</h2><div className="liste">{field('available', t('Disponible à partir du', 'Available from'), 'date')}{yesNo('relocate', t('Prêt à déménager', 'Willing to relocate'))}
+          {(p.education || needs.includes('education')) && <Choice label={t('Études', 'Education')} name="education" value={p.education} options={[['none', t('Sans bac', 'No diploma')], ['bac', t('Bac', 'High school')], ['bachelor', t('Bac+3', 'Bachelor’s')]]} onPick={v => save({ education: v })} />}
+          {(p.heightCm !== null || needs.includes('height')) && <label className="reglage">{t('Taille (cm)', 'Height (cm)')}<Hours label={t('Taille en centimètres', 'Height in centimetres')} value={p.heightCm} onSave={n => save({ heightCm: n })} /></label>}</div></section></>}
     </div>
   )
 }

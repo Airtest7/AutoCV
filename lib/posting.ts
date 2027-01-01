@@ -126,6 +126,9 @@ const atp = (min: number): Criterion => ({ t: 'anyOf', label: 'ATP FAA, ou les h
   [{ t: 'licence', types: ['ATPL'], authorities: ['FAA'] }], [{ t: 'licence', types: ['CPL'], authorities: ['FAA'] }, { t: 'ir', me: true }, { t: 'hours', min }],
   [{ t: 'licence', types: ['CPL'], authorities: ['FAA'] }, { t: 'ir', me: true }, { t: 'hours', min: 750 }, { t: 'declared', key: 'ratp', question: 'Remplis-tu les conditions du R-ATP (militaire, ou diplôme aéronautique agréé) ?', expect: true }]] })
 
+/** Libellés que la lecture d'une annonce peut produire. */
+export const LABELS = [...NATIONAL.map(n => n[2]), ...Object.values(WORK).concat(EU_WORK).map(c => (c.t === 'rightToWork' ? c.label : ''))]
+
 /** Critères lus dans le texte de l'annonce. « sure » : l'annonce en dit assez pour comparer avec un profil. */
 export function readCriteria(title: string, text: string, country: string): { criteria: Criterion[]; sure: boolean; guess: boolean } {
   const seat = seatOf(title), head = low(title), lines = required(`${title}\n${text}`, seat), all = lines.join('\n'), has = (r: RegExp) => r.test(all), line = (r: RegExp) => lines.find(l => r.test(l)) ?? ''

@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { checklist } from '../lib/checklist'
+import { HINT } from '../lib/checklist'
 import { LANG, METRIC } from '../lib/eligibility'
 import { EN } from '../lib/en'
 import { REGIONS } from '../lib/geo'
 import { translator } from '../lib/i18n'
 import { OFFERS } from '../lib/offers'
+import { LABELS } from '../lib/posting'
 import { DOC_KINDS, EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, STAGES, type Criterion } from '../lib/types'
 
 const en = translator('en'), known = (s: string) => s in EN || en(s) !== s
@@ -17,7 +18,7 @@ const missing = (list: string[]) => [...new Set(list)].filter(s => s && !same(s)
 
 test('chaque libellé des listes a sa version anglaise', () => {
   const labels = [DOC_KINDS, EXTRAS, HOUR_COLS, MED_LIMITS, RATINGS, STAGES, LANG, METRIC].flatMap(o => Object.values(o) as string[])
-  assert.deepEqual(missing([...labels, ...Object.values(HOUR_ROWS).map(r => r.label), ...REGIONS, ...checklist().flatMap(s => [s.title, ...s.slots.map(x => x.hint)])]), [])
+  assert.deepEqual(missing([...labels, ...Object.values(HOUR_ROWS).map(r => r.label), ...REGIONS, ...Object.values(HINT), ...LABELS]), [])
 })
 test('les critères et les notes des offres ont leur version anglaise', () => {
   const texts = (c: Criterion): string[] => (c.t === 'anyOf' ? [c.label, ...c.options.flat().flatMap(texts)] : c.t === 'nationality' || c.t === 'rightToWork' ? [c.label] : c.t === 'declared' ? [c.question] : [])
