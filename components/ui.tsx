@@ -12,11 +12,11 @@ export function Segments<T extends string>({ value, options, onPick, label }: { 
 }
 
 /** Feuille modale native : Échap, clic à côté et retour du focus sont gérés par le navigateur. */
-export function Sheet({ code, title, subtitle, onClose, footer, children }: { code?: string; title: string; subtitle?: string; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
+export function Sheet({ code, title, subtitle, large, onClose, footer, children }: { /** Deux colonnes, sur un écran assez grand. */ large?: boolean; code?: string; title: string; subtitle?: string; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), t = useT()
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); document.documentElement.style.overflow = 'hidden'; return () => { document.documentElement.style.overflow = '' } }, [])
   return (
-    <dialog ref={ref} className="feuille" aria-label={title} onClose={onClose} onMouseDown={e => { if (e.target === ref.current) ref.current.close() }}>
+    <dialog ref={ref} className={large ? 'feuille large' : 'feuille'} aria-label={title} onClose={onClose} onMouseDown={e => { if (e.target === ref.current) ref.current.close() }}>
       <header>{code ? <Tile code={code} /> : <span />}<div><h2>{title}</h2>{subtitle && <p className="petit gris">{subtitle}</p>}</div>
         <button type="button" className="fermer" aria-label={t('Fermer', 'Close')} onClick={() => ref.current?.close()}><svg viewBox="0 0 12 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" /></svg></button></header>
       <div className="corps">{children}</div>

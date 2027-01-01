@@ -1,9 +1,10 @@
+import { langOf } from './mail-parts'
 import { makeLetter, pointsOf } from './make'
 import type { Offer, Profile } from './types'
 
 /** Lettre générale : celle du candidat, sinon une lettre écrite avec les seuls faits de son profil. */
 export const baseLetter = (letters: Record<string, string>, lang: 'fr' | 'en', p: Profile) => letters[lang === 'fr' ? '' : 'en'] ?? makeLetter(p, lang, { tone: 'sobre', points: pointsOf(p).slice(0, 5) })
-export const letterLang = (o: Pick<Offer, 'country'>) => (['FR', 'BL', 'MF', 'GP', 'MQ', 'GF', 'RE', 'YT', 'PM', 'NC', 'PF', 'WF', 'MC'].includes(o.country) ? 'fr' : 'en')
+export const letterLang = (o: Pick<Offer, 'country'>) => langOf(o.country)
 
 /** Remplace les mots entre accolades par ceux du candidat et de l'offre. */
 export function fillLetter(text: string, p: Profile, lang: 'fr' | 'en', own: { compagnie: string; poste: string }) {

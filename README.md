@@ -55,6 +55,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `components/Tracking.tsx` | Suivi des candidatures, envoyées par un agent ou ailleurs |
 | `lib/i18n.ts`, `lib/en.ts` | Français et anglais |
 | `lib/extract.ts`, `lib/read.ts`, `lib/ocr.ts`, `agent/read.ts` | Tri des pièces et lecture automatique |
+| `components/MailDesk.tsx`, `lib/mail-parts.ts` | Composer un e-mail sur une seule page : infos et pièces à cocher, texte à côté, pour une ou plusieurs compagnies |
 | `lib/mail.ts`, `agent/mail.ts` | Candidature par e-mail : modèle, pièces choisies, envoi |
 | `lib/drafts.ts`, `lib/smtp.ts`, `lib/providers.ts` | Boîte du candidat : brouillons, envoi direct, serveurs |
 | `lib/recognize.ts`, `lib/intake.ts` | Type de chaque pièce, découpe d'un PDF, rangement de son contenu |

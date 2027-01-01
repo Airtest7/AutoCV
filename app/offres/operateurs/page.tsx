@@ -1,12 +1,13 @@
-import { Operators, type Operator } from '../../../components/Operators'
+import { Operators, type MailKit, type Operator } from '../../../components/Operators'
 import { OffersHead, Shell } from '../../../components/Shell'
 import { requireUser } from '../../../lib/auth'
 import { catalog } from '../../../lib/catalog'
 import { companyKey, keyOfName } from '../../../lib/contacts'
 import { keyOf } from '../../../lib/ats'
-import { directory, lastCollect, listContacts, listSources, listTracks } from '../../../lib/db'
+import { directory, getMailbox, getMails, getProfile, lastCollect, listApplications, listContacts, listDocs, listSources, listTracks } from '../../../lib/db'
 import { countryName } from '../../../lib/geo'
 import { getLang } from '../../../lib/lang'
+import { extras, mailLines, modelMails } from '../../../lib/mail'
 
 export default async function Page() {
   const user = await requireUser(), lang = await getLang(), contacts = listContacts(user.id), mine = new Set(contacts.flatMap(o => [keyOfName(o.airline), o.email!.toLowerCase()])), sent = new Set(listTracks(user.id).map(o => keyOfName(o.airline)))
@@ -23,5 +24,7 @@ export default async function Page() {
   const rank = (o: Operator) => (o.email ? (o.ask === 0 ? 0 : o.ask === 2 ? 1 : 2) : o.url ? 3 : o.site ? 4 : 5)
   list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, lang))
   const free = list.filter(o => !o.offers), names = Object.fromEntries([...new Set(list.map(o => o.country).filter(Boolean))].map(c => [c, countryName(c, lang)]))
-  return <Shell userId={user.id} at="operateurs"><OffersHead at="operateurs" count={free.length} mails={free.filter(o => o.email).length} /><Operators operators={list} names={names} checked={lastCollect()} waiting={contacts.length} /></Shell>
+  const asked = new Set(listApplications(user.id).map(a => a.offerId)), profile = getProfile(user.id), docs = listDocs(user.id).filter(d => !d.offerId), box = getMailbox(user.id)
+  const kit: MailKit = { mails: modelMails(getMails(user.id), profile), lines: { fr: mailLines(profile, 'fr'), en: mailLines(profile, 'en') }, have: [...new Set(docs.map(d => d.kind))], extras: extras(docs), drafts: box && !box.live && profile.email ? box.address : null }
+  return <Shell userId={user.id} at="operateurs"><OffersHead at="operateurs" count={free.length} mails={free.filter(o => o.email).length} /><Operators operators={list} names={names} checked={lastCollect()} waiting={contacts.filter(o => !asked.has(o.id)).length} kit={kit} /></Shell>
 }

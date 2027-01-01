@@ -4,6 +4,7 @@ import { plan } from '../agent/fields'
 import { check, evaluate } from '../lib/eligibility'
 import { mergeProfile, readHours } from '../lib/extract'
 import { baseMail, cleanMail, isEmail, mailFor, mailLines } from '../lib/mail'
+import { lineText } from '../lib/mail-parts'
 import { offerById, OFFERS } from '../lib/offers'
 import operators from '../lib/operators.json'
 import { hoursOf, hourWarnings, normalizeProfile } from '../lib/profile'
@@ -82,8 +83,8 @@ test('e-mail : modèle rempli, choix du candidat respecté, en-têtes protégés
   assert.match(mailFor({}, offerById('airtask-islander')!, pilot).body, /^Dear/)
   assert.deepEqual(cleanMail({ subject: 'a\r\nBcc: x@y.fr', body: 'b', docs: ['cv', 'cv', 'faux'] }, ['cv']), { subject: 'a Bcc: x@y.fr', body: 'b', docs: ['cv'] })
   assert.ok(baseMail({}, 'en').subject); for (const bad of ['a@b', 'a b@c.fr', 'a@b.fr,c@d.fr', '<a@b.fr>', 'a@b.fr\nx']) assert.ok(!isEmail(bad), bad); assert.ok(isEmail('recrutement@air-test.co.uk'))
-  const lines = mailLines({ ...pilot, ...grid, medical: { ...pilot.medical, limits: ['OML'] } }, 'fr').map(l => l.text)
-  assert.ok(lines.some(l => l.includes('300 h de vol au total') && l.includes('90 h sur CS-25'))); assert.ok(lines.some(l => l.includes('(OML)'))); assert.deepEqual(mailLines(emptyProfile, 'fr'), [])
+  const lines = mailLines({ ...pilot, ...grid, medical: { ...pilot.medical, limits: ['OML'] } }, 'fr').map(lineText)
+  assert.ok(lines.some(l => l.includes('300 h de vol au total') && l.includes('90 h sur CS-25'))); assert.ok(lines.some(l => l.includes('limitation OML'))); assert.deepEqual(mailLines(emptyProfile, 'fr'), [])
 })
 test('annuaire et offres bien formés', () => {
   assert.ok(operators.length > 800); const list = operators as [string, string, string, string?, string?][]; for (const [n, c, k, url, mail] of list) assert.ok(n && /^([A-Z0-9]{3})?$/.test(c) && /^[A-Z]{2}$/.test(k) && (!url || /^https?:\/\//.test(url)) && (!mail || isEmail(mail)), n)
@@ -94,7 +95,7 @@ test('heures et minutes : ni arrondi trompeur, ni décimales parasites', () => {
   const p = { ...pilot, ...readHours('Total flight time: 212:30\nPIC: 78:00\nMEP: 38:15\nFNPT Il: 40:00') }
   assert.equal(p.totalHours, 212.5); assert.deepEqual(p.hours.mep, { other: 38.25 }); assert.equal(p.extras.sim, 40)
   const full = { ...p, hours: { ...p.hours, sep: { pic: 70, dual: 104.25 } } }
-  assert.deepEqual(hourWarnings(full), []); assert.ok(mailLines(full, 'fr').some(l => l.text.includes('212,5 h de vol au total')))
+  assert.deepEqual(hourWarnings(full), []); assert.ok(mailLines(full, 'fr').some(l => lineText(l).includes('212,5 h de vol au total')))
 })
 test('boîte du candidat : fournisseur reconnu, serveurs internes refusés', async () => {
   for (const [a, p] of [['a@gmail.com', 'gmail'], ['a@me.com', 'icloud'], ['a@yahoo.co.uk', 'yahoo'], ['a@hotmail.fr', 'outlook'], ['a@orange.fr', 'autre'], ['a@', null]] as const) assert.equal(providerOf(a), p)

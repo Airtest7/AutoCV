@@ -12,7 +12,8 @@ import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addCon
 import { evaluate } from '../lib/eligibility'
 import { isHourPath, placeNote } from '../lib/hour-paths'
 import { companyKey } from '../lib/contacts'
-import { cleanMail, isEmail, type Mail } from '../lib/mail'
+import { baseMail, cleanMail, fillMail, isEmail, mailFor, mailLines, slotOf } from '../lib/mail'
+import { copyChoices, langOf, type Lang, type Mail } from '../lib/mail-parts'
 import { checkDrafts, imapProblem } from '../lib/drafts'
 import { providerOf, SERVERS } from '../lib/providers'
 import { sendVia, serverProblem, smtpProblem } from '../lib/smtp'
@@ -123,30 +124,53 @@ export async function sortHour(docId: string, at: number, to: string) {
 }
 export async function readPiece(id: string, ai: boolean) { const u = await requireUser(); if (!ai || aiReady()) requestRead(u.id, id, ai ? 'ai' : 'local'); revalidatePath('/', 'layout') }
 
-export async function updateMail(offerId: string, mail: Mail | null) {
-  const u = await requireUser()
-  if (offerId && offerId !== 'en' && !offerFor(u.id, offerId)) throw new Error('Offre inconnue')
-  saveMail(u.id, offerId, mail && cleanMail(mail, Object.keys(DOC_KINDS)))
+/** Retient les cases cochées sur un e-mail dans les deux modèles. Les phrases du candidat n'y changent pas. */
+function keepChoices(userId: string, from: Mail, lang: Lang, only?: readonly Lang[]) {
+  const p = getProfile(userId), mails = getMails(userId), lines = mailLines(p, lang)
+  for (const l of only ?? (['fr', 'en'] as const)) saveMail(userId, slotOf(l), copyChoices(from, lines, baseMail(mails, l), mailLines(p, l), l))
+}
+export async function updateMail(offerId: string, mail: Mail | null, keep = false) {
+  const u = await requireUser(), offer = offerId && offerId !== 'en' ? offerFor(u.id, offerId) : undefined
+  if (offerId && offerId !== 'en' && !offer) throw new Error('Offre inconnue')
+  const clean = mail && cleanMail(mail, Object.keys(DOC_KINDS))
+  saveMail(u.id, offerId, clean)
+  if (keep && clean && offer) keepChoices(u.id, clean, langOf(offer.country))
   revalidatePath('/', 'layout')
 }
-export async function addOperator(c: { name: string; code: string; country: string; email: string }): Promise<string | null> {
-  const u = await requireUser(), name = String(c.name).replace(/[\r\n]/g, ' ').trim().slice(0, 100), email = String(c.email).trim()
-  if (!name) return "Il manque le nom de l'opérateur."
-  if (!isEmail(email)) return "Cette adresse e-mail n'est pas valide."
-  if (listContacts(u.id).some(o => o.email!.toLowerCase() === email.toLowerCase())) return 'Cette adresse est déjà dans ta liste.'
-  if (listContacts(u.id).length >= 500) return 'Ta liste est pleine.'
-  addContact(u.id, { name, code: /^[A-Z0-9]{2,4}$/.test(c.code) ? c.code : '', country: /^[A-Z]{2}$/.test(c.country) ? c.country : '', email })
+/** Les e-mails changés d'un coup, juste avant de postuler. */
+export async function updateMails(mails: Record<string, Mail>, keep = false) {
+  const u = await requireUser(), list = Object.entries(mails ?? {}).slice(0, 1000).flatMap(([id, m]) => { const offer = offerFor(u.id, id); return offer?.email ? [{ offer, mail: cleanMail(m, Object.keys(DOC_KINDS)) }] : [] })
+  for (const x of list) saveMail(u.id, x.offer.id, x.mail)
+  if (keep && list[0]) keepChoices(u.id, list[0].mail, langOf(list[0].offer.country))
   revalidatePath('/', 'layout')
-  return null
 }
-/** Plusieurs compagnies d'un coup, avec les adresses de l'annuaire. Renvoie combien ont été ajoutées. */
-export async function addOperators(keys: string[]): Promise<number> {
-  const u = await requireUser(), wanted = new Set(Array.isArray(keys) ? keys.slice(0, 500) : []), mine = new Set(listContacts(u.id).map(o => o.email!.toLowerCase())); let n = 0
-  for (const c of directory()) {
-    if (!c.email || c.ask === 1 || !wanted.has(companyKey(c)) || mine.has(c.email.toLowerCase()) || mine.size >= 500 || !isEmail(c.email)) continue
-    addContact(u.id, { name: c.name, code: c.code, country: c.country, email: c.email }); mine.add(c.email.toLowerCase()); n++
+
+/** Une compagnie saisie par le candidat, ou plusieurs de l'annuaire, avec l'e-mail qu'il vient de composer. */
+export async function prepareMails(who: { name: string; code: string; country: string; email: string } | string[], mails: Partial<Record<Lang, Mail>>, opts: { /** Garder ces cases pour la suite. */ keep: boolean; /** Mettre tout de suite les e-mails dans ses brouillons. */ draft: boolean }): Promise<{ error?: string; added: number; drafted: number }> {
+  const u = await requireUser(), mine = new Set(listContacts(u.id).map(o => o.email!.toLowerCase())), ids: string[] = [], put = (c: { name: string; code: string; country: string; email: string }) => { ids.push(addContact(u.id, c)); mine.add(c.email.toLowerCase()) }, no = (error: string) => ({ error, added: 0, drafted: 0 })
+  if (Array.isArray(who)) {
+    const wanted = new Set(who.slice(0, 500))
+    for (const c of directory()) if (c.email && c.ask !== 1 && wanted.has(companyKey(c)) && !mine.has(c.email.toLowerCase()) && mine.size < 500 && isEmail(c.email)) put({ name: c.name, code: c.code, country: c.country, email: c.email })
+  } else {
+    const name = String(who.name).replace(/[\r\n]/g, ' ').trim().slice(0, 100), email = String(who.email).trim()
+    if (!name) return no("Il manque le nom de l'opérateur.")
+    if (!isEmail(email)) return no("Cette adresse e-mail n'est pas valide.")
+    if (mine.has(email.toLowerCase())) return no('Cette adresse est déjà dans ta liste.')
+    if (mine.size >= 500) return no('Ta liste est pleine.')
+    put({ name, code: /^[A-Z0-9]{2,4}$/.test(who.code) ? who.code : '', country: /^[A-Z]{2}$/.test(who.country) ? who.country : '', email })
   }
-  revalidatePath('/', 'layout'); return n
+  const profile = getProfile(u.id), written = (['fr', 'en'] as const).filter(l => mails?.[l]), clean = Object.fromEntries(written.map(l => [l, cleanMail(mails[l], Object.keys(DOC_KINDS))])) as Partial<Record<Lang, Mail>>
+  // D'abord les modèles : un e-mail identique à son modèle continue de le suivre.
+  // Un texte écrit pour plusieurs compagnies, avec leur nom entre accolades, est repris en entier. Sinon, seulement les cases.
+  if (opts?.keep) for (const l of ['fr', 'en'] as const) { const m = clean[l], from = m ? l : written[0]; if (m && /\{(compagnie|company)\}/.test(m.body)) saveMail(u.id, slotOf(l), m); else if (from) keepChoices(u.id, clean[from]!, from, [l]) }
+  for (const id of ids) {
+    const offer = offerFor(u.id, id)!, m = clean[langOf(offer.country)], full = m && fillMail(m, profile, offer.airline)
+    if (full && JSON.stringify(full) !== JSON.stringify(cleanMail(mailFor(getMails(u.id), offer, profile), Object.keys(DOC_KINDS)))) saveMail(u.id, id, full)
+  }
+  // Un brouillon ne part pas tout seul : le candidat le relit et l'envoie depuis sa boîte.
+  const box = getMailbox(u.id), docs = listDocs(u.id), all = getMails(u.id); let drafted = 0
+  if (opts?.draft && box && !box.live) for (const id of ids) if (canApply(offerFor(u.id, id)!, profile, docs, all)) { createApplication(u.id, id, 'draft'); drafted++ }
+  revalidatePath('/', 'layout'); return { added: ids.length, drafted }
 }
 /** Relie la boîte du candidat : le site vérifie qu'il peut y ranger des brouillons. Rien n'est lu, rien n'est envoyé. */
 export async function linkMailbox(form: FormData): Promise<string | null> {

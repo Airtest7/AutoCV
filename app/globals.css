@@ -85,7 +85,7 @@ input[type=checkbox]:checked { border-color: var(--bleu-plein); background-color
 .reglage { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px 20px; min-height: 60px; padding: 8px 20px; }
 .reglage + .reglage::before { content: ''; position: absolute; top: 0; right: 0; left: 20px; height: 1px; background: var(--trait); }
 .reglage > input, .reglage > select { flex: 1; min-width: 0; max-width: 60%; min-height: 44px; border: 0; border-radius: 10px; background: none; text-align: right; padding: 0 8px; }
-.reglage > select { text-align-last: right; color: var(--texte); max-width: 50%; cursor: pointer; } .reglage > input:hover, .reglage > select:hover { background: var(--champ); } .reglage > input:focus { background: var(--champ); }
+.reglage > select { text-align-last: right; color: var(--texte); max-width: 50%; cursor: pointer; } .reglage > input:not([type=checkbox]):hover, .reglage > select:hover, .reglage > input:not([type=checkbox]):focus { background: var(--champ); }
 .reglage input[type=number] { appearance: textfield; } .reglage input::-webkit-inner-spin-button { display: none; }
 .reglage > input[type=checkbox] { flex: none; width: 26px; min-height: 26px; padding: 0; border: 1.5px solid #b3bdc9; border-radius: 50%; background-color: var(--carte); } .reglage > input[type=checkbox]:checked { border-color: var(--bleu-plein); background-color: var(--bleu-plein); background-position: center; background-size: 15px; background-repeat: no-repeat; }
 .reglage > input::placeholder { color: #8e8e93; }
@@ -110,7 +110,7 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 @keyframes monte { from { transform: translateY(24px); opacity: 0; } }
 .feuille header { display: flex; align-items: center; gap: 14px; padding: 18px 20px; } .feuille header > div:nth-child(2) { flex: 1; min-width: 0; } .feuille header h2, .feuille header p { overflow: hidden; text-overflow: ellipsis; }
 .fermer { width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--champ-2); display: grid; place-items: center; position: relative; } .fermer::after { content: ''; position: absolute; inset: -6px; } .fermer svg { width: 12px; height: 12px; }
-.feuille .corps { overflow: auto; padding: 4px 20px 24px; display: grid; gap: 16px; align-content: start; }
+.feuille .corps { overflow: auto; padding: 4px 20px 24px; display: grid; grid-auto-rows: max-content; gap: 16px; align-content: start; }
 .feuille footer { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--trait); background: var(--carte); }
 .feuille .corps > .pile > .champ :is(input, textarea) { background: var(--carte); }
 .note { padding: 14px 18px; border-radius: 14px; background: var(--ciel); font-size: .9375rem; display: grid; gap: 8px; } .note.alerte { background: #fff3dc; } .note li { padding-left: 14px; position: relative; } .note li::before { content: ''; position: absolute; left: 0; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
@@ -144,7 +144,7 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 }
 
 /* E-mail et annuaire */
-.courriel textarea { min-height: 260px; } .courriel .champ :is(input, textarea), .recherche .champ :is(input, select), .feuille .corps > .pile > .champ select { background: var(--carte); } .recherche { margin-bottom: 20px; } .recherche .champ :is(input, select) { border-color: #d2d2d7; }
+.recherche .champ :is(input, select), .feuille .corps > .pile > .champ select { background: var(--carte); } .recherche { margin-bottom: 20px; } .recherche .champ :is(input, select) { border-color: #d2d2d7; }
 .texte { white-space: pre-wrap; overflow-wrap: anywhere; }
 .duo { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; }
 
@@ -234,3 +234,26 @@ input[type=checkbox].bascule, .reglage > input[type=checkbox].bascule { flex: no
 .feuille .modif header > .choix-modif, .modif header > .choix-modif { flex: none; } .choix-modif > button { min-height: 36px; padding: 0 14px; } .modif.prise .choix-modif > [aria-pressed=true] { background: #1c8a4e; color: #fff; }
 .avant-apres { display: grid; gap: 3px; font-size: .9375rem; } .avant-apres > * { padding: 4px 10px; border-radius: 8px; text-decoration: none; overflow-wrap: anywhere; } .avant-apres > p { padding-block: 1px; } .avant-apres ins { background: #e0f3e6; color: #0c4f2a; } .avant-apres del { background: #fbe9e7; color: #8a2a22; text-decoration: line-through; text-decoration-thickness: 1px; }
 .ordre { counter-reset: n; display: flex; flex-wrap: wrap; gap: 6px 8px; } .ordre li { counter-increment: n; padding: 5px 12px; border-radius: 9px; background: var(--champ); font-size: .9063rem; } .ordre li::before { content: counter(n) '. '; color: var(--texte-2); }
+
+/* Préparer un e-mail : ce qu'on met à gauche, l'e-mail à droite */
+dialog.feuille.large { width: min(1100px, calc(100% - 32px)); max-height: min(920px, calc(100dvh - 40px)); }
+input[type=checkbox]:indeterminate { border-color: var(--bleu-plein); background-color: #fff; background-image: linear-gradient(var(--bleu-plein), var(--bleu-plein)); background-size: 12px 2.5px; }
+.feuille header > span:empty { display: none; } .pied-note { flex: 1; align-self: center; text-align: left; }
+.bureau { container-type: inline-size; } .bureau-corps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 24px; align-items: start; } .bureau-vues { display: none; }
+.bureau-choix { display: grid; gap: 22px; } .bureau-titre { display: flex; justify-content: space-between; align-items: center; min-height: 32px; margin: 0 4px 8px; } .bureau-titre h3 { font-size: 1.0625rem; font-weight: 640; letter-spacing: -.018em; } .bureau-titre .lien { min-height: 32px; cursor: pointer; } .bureau-titre .lien:focus-within { outline: 3px solid color-mix(in srgb, var(--bleu-plein) 55%, transparent); border-radius: 8px; }
+.bureau .reglage { min-height: 54px; gap: 8px 14px; } .bureau .reglage > :is(span, label):first-child { flex: 1; min-width: 0; } .bureau label.reglage, .bureau .reglage > label { cursor: pointer; } .bureau .reglage > label:first-child { align-self: stretch; display: grid; align-content: center; } .bureau .reglage small { display: block; font-size: .8438rem; line-height: 1.35; color: var(--texte-2); overflow-wrap: anywhere; }
+.bureau-choix .liste > li + li::before { content: ''; display: block; height: 1px; margin-left: 20px; background: var(--trait); } .bureau-choix .liste > li { position: relative; } .bureau-choix .liste > li.reglage + li.reglage::before { position: absolute; margin: 0; } .bureau-choix .liste > li + li > .reglage::before { content: none; }
+.bureau .puces { gap: 6px; padding: 0 20px 14px; margin-top: -2px; } .bureau .puces button { min-height: 34px; padding: 4px 12px; border-radius: 10px; font-size: .875rem; text-align: left; color: var(--texte-2); } .bureau .puces button[aria-pressed=true] { background: var(--ciel); color: var(--bleu-plein); box-shadow: inset 0 0 0 1.5px var(--bleu-plein); font-weight: 560; }
+.bureau .liste > li > .attente { padding: 0 20px 10px; } .bureau-note { margin: 8px 4px 0; } .bureau-garder { display: flex; align-items: center; gap: 12px; padding: 0 4px; font-size: .9375rem; cursor: pointer; }
+.bureau-mail { position: sticky; top: 12px; display: grid; gap: 10px; } .bureau-mail > .segments { justify-self: start; } .bureau-mail > .champ select { background: var(--carte); } .bureau-mail .bureau-note { margin-top: 0; }
+.enveloppe { background: var(--carte); border-radius: var(--r); box-shadow: var(--ombre); overflow: hidden; } .enveloppe:focus-within { box-shadow: 0 0 0 1.5px var(--bleu-plein), var(--ombre); }
+.enveloppe-rang { display: flex; align-items: baseline; gap: 12px; padding: 11px 20px; border-bottom: 1px solid var(--trait); } .enveloppe-rang > span { flex: none; min-width: 46px; font-size: .875rem; color: var(--texte-2); } .enveloppe-rang > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .enveloppe-rang > input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font-weight: 600; outline: none; }
+.enveloppe-rang summary { cursor: pointer; } .enveloppe-rang details ul { max-height: 180px; overflow: auto; margin-top: 8px; display: grid; gap: 6px; font-size: .9063rem; } .enveloppe-rang small { display: block; color: var(--texte-2); }
+.enveloppe textarea { display: block; height: clamp(260px, 46dvh, 460px); padding: 16px 20px; border: 0; border-radius: 0; background: none; outline: none; font-size: 1rem; line-height: 1.5; resize: vertical; }
+.enveloppe-pieces { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px 14px; border-top: 1px solid var(--trait); } .enveloppe-pieces > span { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 8px; border-radius: 9px; background: var(--champ); font-size: .875rem; overflow-wrap: anywhere; } .enveloppe-pieces svg { width: 15px; height: 15px; flex: none; color: var(--texte-2); } .enveloppe-pieces .absente { background: #fff3dc; color: var(--orange); } .enveloppe-pieces em { font-style: normal; font-size: .875rem; color: var(--texte-2); padding: 4px; }
+.sur-site { padding: 12px 20px; gap: 8px 16px; } .sur-site > span:first-child { flex: 1 1 200px; } .sur-site small { display: block; color: var(--texte-2); font-size: .8438rem; } .destinataire { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 18px 20px; } .destinataire > p { grid-column: 1 / -1; }
+@container (max-width: 760px) {
+  .bureau-corps { grid-template-columns: minmax(0, 1fr); gap: 16px; } .bureau-vues { display: block; } .bureau-vues .segments { display: flex; } .bureau-vues .segments > button { flex: 1; } .voir-choix .bureau-mail, .voir-texte .bureau-choix { display: none; } .bureau-mail { position: static; }
+}
+@media (max-width: 700px) { .bureau .puces, .bureau .liste > li > .attente { padding-inline: 16px; } .bureau-choix .liste > li + li::before { margin-left: 16px; } dialog.feuille.large { width: 100%; max-height: 94dvh; } .feuille footer { flex-wrap: wrap; } .feuille footer .feuille header > span:empty { display: none; } .pied-note { flex: 1 0 100%; } .feuille footer .pied-note ~ .btn { flex: 1; } }
+.sites { overflow: hidden; } .sites > summary { padding: 15px 20px; font-weight: 600; cursor: pointer; } .sites > .liste { box-shadow: none; border-radius: 0; border-top: 1px solid var(--trait); } button.pied-note { min-height: 32px; text-align: left; }
