@@ -27,8 +27,8 @@ const supposed = (a: Answers) => profileFrom(a, { ...emptyProfile, medical: { ..
 export type Near = { code: string; airline: string; title: string; gap: string }
 /** Ce que la page d'accueil ne demande pas mais qui ferme vraiment un poste : une qualification, ou des heures précises. Dans le doute, l'offre ne compte pas. */
 const closed = (o: Offer, p: Profile) => evaluate(o, p).checks.some((c, i) => { const k = o.criteria[i]; return c.state === 'ko' || (c.state === 'unknown' && (['type', 'cs25', 'rating'].includes(k.t) || (k.t === 'declared' && /^(?:qt|exp)-/.test(k.key)) || (k.t === 'hours' && !(k.of === 'pic' && k.min <= 100)))) })
-/** Une annonce trouvée en ligne qui ne donne pas ses heures minimum : elle est montrée à part, à vérifier. */
-const silent = (o: Offer) => !!o.live && !o.live.checked && (!!o.live.guess || (seat(o) !== 'cadet' && !/non[- ]?type|low[- ]?hour|no experience|graduate|entry level/i.test(o.titleEn || o.title) && !o.criteria.some(c => ['hours', 'hoursByTraining', 'pic', 'anyOf'].includes(c.t))))
+/** Une annonce trouvée en ligne qui ne donne pas ses heures minimum ou la licence voulue, ou un poste de pilote d'essai : elle est montrée à part, à vérifier. */
+const silent = (o: Offer) => !!o.live && !o.live.checked && (!!o.live.guess || /test pilot|pilote d.essai/i.test(o.titleEn || o.title) || !o.criteria.some(c => c.t === 'licence' || c.t === 'anyOf') || (seat(o) !== 'cadet' && !/non[- ]?type|low[- ]?hour|no experience|graduate|entry level/i.test(o.titleEn || o.title) && !o.criteria.some(c => ['hours', 'hoursByTraining', 'pic', 'anyOf'].includes(c.t))))
 /** Offres que ces réponses n'écartent pas, les plus récentes d'abord. */
 export function matches(a: Answers, t: T): { total: number; maybe: number; rows: Row[] } {
   const p = supposed(a), list = open().offers.filter(o => !closed(o, p) && (seat(o) !== 'captain' || (a.licence === 'ATPL' && (!silent(o) || a.hours >= 3000)))), seen = new Set<string>(), rows: Row[] = [], sure = list.filter(o => !silent(o)), recent = (l: Offer[]) => [...l].sort((x, y) => (y.live?.posted ?? '').localeCompare(x.live?.posted ?? ''))
