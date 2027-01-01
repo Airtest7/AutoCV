@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { catalog } from '../lib/catalog'
+import { openCall } from '../lib/contacts'
+import { isFactory, isHiring, isSchool, verdict } from '../lib/judge'
+import { sift, toOffer } from '../lib/posting'
+
+const SCHOOL = `PRIVATE PILOT LICENSE
+Our PPL training is designed to be flexible, allowing students to progress at their own pace. Students who can commit to 4 lessons per week may complete the course in 10 weeks.
+The national average flight time for a private pilot licence is 65 hours, although the required minimum is 45 hours.
+Training includes ground school, flight simulator time in our certified AL-SIM simulator, and solo cross-country flights. Contact us to apply and enroll today. Class 3 medical required.`
+const FACTORY = `Pilote de ligne IAA. Notre client, spécialisé dans l'agroalimentaire, recherche un pilote de ligne de conditionnement pour son usine. Mission d'intérim de 6 mois en 3x8.
+Vous assurez les réglages de la machine, les changements de format et la maintenance de premier niveau. Salaire selon profil. Postulez avec votre CV.`
+const SMALL = `King Air 200 Pilot. We are hiring a pilot to fly our King Air 200 on charter and medevac flights. Requirements: commercial pilot licence, multi-engine IFR, 500 hours total time. Full-time, based in Thunder Bay. Send your resume to apply.`
+const AIRLINE = `Officier pilote de ligne ATR 72. La compagnie aérienne recherche des copilotes. Licence CPL ou ATPL, IR/ME, MCC, aptitude médicale classe 1. Poste en CDI basé à Lyon. Envoyez votre CV et lettre de motivation. Salaire selon grille.`
+const TEACHER = `Flight instructor. Our flight school is hiring a full-time instructor. You will teach our students from private pilot to CPL, ground school included. Requirements: CFI, 300 hours. Salary and benefits package. Responsibilities: pre and post flight briefing. Submit your resume to apply. Equal opportunity employer. Students will enroll with you.`
+
+test('une école qui vend un cursus n’est pas un employeur, une école qui recrute un instructeur si', () => {
+  assert.ok(isSchool(SCHOOL)); assert.ok(!isHiring(SCHOOL))
+  for (const t of [SMALL, AIRLINE, TEACHER]) { assert.ok(!isSchool(t), t.slice(0, 30)); assert.ok(isHiring(t), t.slice(0, 30)) }
+  const who = { name: 'General Aviation', code: 'GAV', country: 'CA' }, at = '2027-01-01'
+  assert.equal(toOffer({ title: 'Private Pilot', url: 'https://x.com/learn/private', text: SCHOOL }, who, at), null)
+  assert.equal(toOffer({ title: 'Pilot programs', url: 'https://x.com/programs', text: SCHOOL }, who, at), null)
+  assert.ok(toOffer({ title: 'King Air 200 Pilot', url: 'https://x.com/king-air-pilot', text: SMALL }, who, at))
+  assert.ok(toOffer({ title: 'Flight Instructor', url: 'https://x.com/careers/flight-instructor', text: TEACHER }, who, at))
+  assert.equal(openCall(`<h1>Pilots</h1><p>${SCHOOL} pilot pilot pilot</p>`, 'https://x.com/pilots'), null)
+})
+test('« pilote de ligne » à l’usine et en avion : le texte tranche', () => {
+  assert.ok(isFactory('Pilote de ligne', FACTORY)); assert.ok(isFactory('Pilote de ligne IAA', 'Vous travaillez en laiterie.'))
+  assert.ok(!isFactory('Officier pilote de ligne', AIRLINE)); assert.ok(!isFactory('King Air 200 Pilot', SMALL))
+  const who = { name: 'Agence X', code: 'AGX', country: 'FR' }, url = 'https://europa.eu/eures/portal/jv-se/jv-details/1?lang=en'
+  assert.equal(toOffer({ title: 'Pilote de ligne', url, text: FACTORY }, who, '2027-01-01'), null)
+  assert.ok(toOffer({ title: 'Officier pilote de ligne', url, text: AIRLINE }, who, '2027-01-01'))
+})
+test('fausses offres relevées dans le site : aucune ne passe', () => {
+  const bad: [string, string, string?][] = [
+    ['Private Pilot License', 'https://www.generalleeaviation.com/ppl/'], ['Commercial Pilot License', 'https://www.generalleeaviation.com/cpl/'], ['Recreational Pilot Permit', 'https://www.generalleeaviation.com/rpp/'], ['New Pilot Intake', 'https://www.generalleeaviation.com/new-pilot-intake/'],
+    ['Private Pilot', 'https://flysunrise.com/individual-programs/private-pilot'], ['Commercial Pilot', 'https://supertaviation.ca/flight-training/commercial-pilot/'], ['Airline Transport Pilot', 'https://x.com/training-academy/atpl'], ['Become a Pilot', 'https://highlandsaero.com/become-a-pilot/steps'], ['Instrument Pilot', 'https://x.com/programs/instrument-pilot'],
+    ['Pilot Career Services', 'https://atpflightschool.com/pilot-career-services.html'], ['Link to Pilots page', 'https://abxair.com/pilots'], ['Pilot Qualifications', 'https://airnet.com/pilot-qualifications'], ['Combien Gagnent Nos Pilotes', 'https://airsprint.com/fr/combien-gagnent-nos-pilotes'], ['Back to Pilot Page', 'https://endeavorair.com/pilots/x'], ['Pilot interview tips', 'https://envoyair.com/pilots/interview-tips'], ['Pilots', 'https://web.archive.org/web/2020/https://x.com/pilots'], ['Pilot FAQs', 'https://careersuk.virgin-atlantic.com/pilot-faqs'], ['From hairdresser to pilot', 'https://norwegian.com/careers/story'],
+    ['Pilote de ligne IAA', 'https://europa.eu/eures/portal/jv-se/jv-details/1?lang=en', 'Agence X'], ['Pilote de ligne', 'https://europa.eu/eures/portal/jv-se/jv-details/2?lang=en', 'Non renseigné'], ['Pilote De Lignes Industrielles', 'https://europa.eu/eures/portal/jv-se/jv-details/3?lang=en', 'Y'], ['Pilote fin de ligne', 'https://europa.eu/eures/portal/jv-se/jv-details/4?lang=en', 'Y'],
+    ['[CPD] Chuyên viên Giá & Quản trị doanh thu', 'https://vietphoenix.vn/tuyen-dung/1', 'VietPhoenixAir'], ['Pilote H215', 'https://saf-helico.com/emploi/h215', 'SAF Hélicoptères'],
+  ]
+  const at = '2027-01-01', base = { id: 'a', code: 'X', place: '', country: 'US', checkedAt: at, status: 'ouverte' as const, criteria: [], documents: ['cv' as const], live: { seat: 'pilot' as const, sure: true } }
+  const left = bad.filter(([title, url, airline = 'Acme Air']) => { const o = sift({ ...base, title, titleEn: title, url, airline }); return o && !o.live?.open }).map(b => b[0])
+  assert.deepEqual(left.filter(t => t !== 'Link to Pilots page' && t !== 'Back to Pilot Page'), [])
+  const good: [string, string, string?][] = [
+    ['First Officer A320', 'https://job-boards.greenhouse.io/x/jobs/4455'], ['Commercial Pilot', 'https://www.jobbank.gc.ca/jobsearch/jobposting/40112233'], ['Commercial Pilot', 'https://smallair.ca/careers/commercial-pilot'], ['Training Captain B737', 'https://x.com/careers/training-captain-b737'], ['Training Captain', 'https://x.com/careers/training-captain/'], ['Trainee Pilot', 'https://drukair.com.bt/vacancy/trainee-pilot', 'Druk Air'], ['Flight Instructor', 'https://x.com/careers/flight-instructor'], ['TRI/TRE A320', 'https://x.com/jobs/tri'], ['Officier pilote de ligne ATR', 'https://europa.eu/eures/portal/jv-se/jv-details/9?lang=en', 'Chalair'], ['Pilot - Fixed Wing PC-12', 'https://ornge.ca/careers/pilot-pc12', 'Ornge'],
+  ]
+  for (const [title, url, airline = 'Acme Air'] of good) { const o = sift({ ...base, title, titleEn: title, url, airline }); assert.ok(o && !o.live?.open, title) }
+  assert.equal(verdict({ title: 'Pilot Careers', url: 'https://x.com/careers/pilots', airline: 'X Air' }), 'rubrique')
+  assert.equal(sift({ ...base, title: 'Pilot Careers', titleEn: 'Pilot Careers', url: 'https://x.com/careers/pilots', airline: 'X Air' })?.live?.open, true)
+  assert.equal(sift({ ...base, title: 'https://corporate.airfrance.com/fr/pilote-de-ligne', titleEn: 'https://corporate.airfrance.com/fr/pilote-de-ligne', url: 'https://corporate.airfrance.com/fr/pilote-de-ligne', airline: 'Air France' })?.title, 'Pilote de ligne')
+})
+test('une annonce relevée deux fois n’apparaît qu’une fois', () => {
+  const at = '2027-01-01', o = (id: string, title: string, url: string, place = '') => ({ id, airline: 'AeroLogic', code: 'BOX', title, titleEn: title, url, place, country: 'DE', checkedAt: at, status: 'ouverte' as const, criteria: [], documents: ['cv' as const], live: { seat: 'fo' as const, sure: true } })
+  const ids = catalog([o('1', 'First Officer B777', 'https://a.de/en/jobs/fo'), o('2', 'Erster Offizier B777', 'https://a.de/de/jobs/fo'), o('3', 'First Officer B777', 'https://a.de/other'), o('4', 'First Officer B777', 'https://a.de/lej', 'Leipzig'), o('5', 'First Officer A330', 'https://a.de/en/jobs/fo')], []).map(x => x.id)
+  assert.deepEqual(ids, ['1', '4', '5'])
+})

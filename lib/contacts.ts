@@ -1,3 +1,4 @@
+import { isHiring, isSchool } from './judge'
 import { offTopic, plainText } from './posting'
 
 /** ask : 0 reçoit les candidatures, 1 sert seulement aux questions, 2 adresse générale de la compagnie. */
@@ -63,7 +64,8 @@ export function openCall(html: string, url: string): 'ouvert' | 'ferme' | null {
   const named = CREW.test(heads) || /pilot|flight-?crew|cockpit/.test(low(new URL(url).pathname)); if (!named || body.length < 250 || !INVITES.test(body)) return null
   // Le mot doit revenir dans le texte : un menu qui cite « Pilotes » ne suffit pas.
   if ((body.match(new RegExp(CREW, 'g')) ?? []).length < 3 || !/licen[cs]|hours|heures|stunden|horas|ore di volo|rating|qualification|medical|requirement|requisit|voraussetzung|experience/.test(body)) return null
-  return SHUT.test(body) ? 'ferme' : 'ouvert'
+  if (SHUT.test(body)) return 'ferme'
+  return isSchool(body) || !isHiring(body) ? null : 'ouvert'
 }
 
 const PARKED = /domain (?:is |name )?(?:may be )?for sale|buy this domain|hugedomains|sedoparking|parked (?:free|domain)|dan\.com|afternic|this domain|website coming soon|under construction/

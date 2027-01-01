@@ -2,6 +2,7 @@ import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
 import { better, emailsIn, openCall, rootOf, type Address, type Company } from '../lib/contacts'
 import { directory, lastCollect, listSources, noteSource, prunePostings, saveCompanies, savePostings } from '../lib/db'
+import { isHiring } from '../lib/judge'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
 import type { Offer } from '../lib/types'
@@ -111,7 +112,7 @@ export async function readPage(start: string, who: Who, browser: Browser | null,
   const seen = new Set(offers.map(o => o.url))
   for (const raw of await Promise.all([...leads.values()].slice(0, 40).filter(l => !seen.has(l.url)).map(l => within(Math.max(1000, 160_000 - (Date.now() - began)), open(l, browser)).catch(() => { partial = true; return null })))) {
     if (!raw) continue
-    const text = plainText(raw.text); if (text.length < 300 || !AD.test(text)) continue
+    const text = plainText(raw.text); if (text.length < 300 || !AD.test(text) || (!raw.posted && !isHiring(text))) continue
     // « Pilots » tout court est souvent une rubrique : on ne garde la page que si elle pose de vraies conditions d'heures ou de licence.
     const { sure, criteria } = readCriteria(raw.title, text, who.country); if (!sure || (BARE.test(raw.title.trim()) && !criteria.some(c => c.t === 'hours' || c.t === 'anyOf'))) { if (!raw.posted && !(sure || /\/(?:jobs?|vacanc\w*|careers?|o|position|opening|offre\w*)\//i.test(raw.url))) continue; if (BARE.test(raw.title.trim())) continue }
     const before = offers.length; add(raw)

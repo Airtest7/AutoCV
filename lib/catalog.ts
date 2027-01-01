@@ -8,6 +8,17 @@ import { implied } from './profile'
 import type { Criterion, Offer, Profile } from './types'
 
 const key = (s: string) => s.toLowerCase().replace(/\b(airlines?|airways|aviation|air lines)\b/g, '').replace(/[^a-z0-9]/g, '') || s.toLowerCase()
+/** La même annonce, relevée deux fois : même titre chez la même compagnie, ou la même page dans une autre langue. */
+function single(list: Offer[]): Offer[] {
+  const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ''), page = (u: string) => u.toLowerCase().replace(/^https?:\/\/(?:www\.)?/, '').replace(/([/?&=])(?:en|fr|de|es|it|pt|nl|pl)(?:-[a-z]{2})?(?=[/&#]|$)/g, '$1').replace(/(?:lang|locale|language)=[^&#]*/g, '').replace(/[/?&#]+$/, '')
+  const seen = new Map<string, number>(), out: Offer[] = [], worth = (o: Offer) => o.criteria.length + (o.live?.sure ? 10 : 0)
+  for (const o of list) {
+    const keys = [`t|${key(o.airline)}|${flat(o.titleEn || o.title)}|${flat(o.place ?? '')}|${o.place ? o.country : ''}`, `p|${page(o.url)}|${o.live?.seat ?? ''}`], i = seen.get(keys[0]) ?? [seen.get(keys[1])].find(n => n !== undefined && out[n].url !== o.url)
+    if (i === undefined) { for (const k of keys) if (!seen.has(k)) seen.set(k, out.length); out.push(o); continue }
+    for (const k of keys) if (!seen.has(k)) seen.set(k, i); if (worth(o) > worth(out[i])) out[i] = o
+  }
+  return out
+}
 export const seat = (o: Offer): Seat => o.live?.seat ?? seatOf(o.titleEn || o.title)
 /** Toutes les offres : celles dont les critères ont été relevés à la main, et les annonces trouvées en ligne. Le même poste n'apparaît qu'une fois. */
 export function catalog(found = listPostings(), fixed = OFFERS): Offer[] {
@@ -15,7 +26,7 @@ export function catalog(found = listPostings(), fixed = OFFERS): Offer[] {
   const who = (o: Offer) => `${key(o.airline)}|${o.country}`, precise = new Set([...found.filter(o => !o.live?.open), ...fixed.filter(o => o.status !== 'fermee')].map(who)), opened = new Map<string, Offer>()
   // Une seule candidature ouverte par compagnie, celle où l'on peut écrire si elle existe.
   for (const o of found) if (o.live?.open && !precise.has(who(o)) && (!opened.has(who(o)) || (o.email && !opened.get(who(o))!.email))) opened.set(who(o), o)
-  const live = found.filter(o => !o.live?.open || opened.get(who(o)) === o)
+  const live = single(found.filter(o => !o.live?.open || opened.get(who(o)) === o))
   const used = new Set<string>(), out: Offer[] = []
   for (const o of fixed) {
     const plane = findAircraft(o.titleEn || o.title)?.name, twins = live.filter(l => key(l.airline) === key(o.airline) && l.country === o.country && seat(l) === seat(o) && (!plane || !l.live?.plane || l.live.plane === plane))

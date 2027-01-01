@@ -1,6 +1,7 @@
 import { findAircraft } from './aircraft'
 import { EEA } from './geo'
 import { hoursFrom, textLines } from './hours'
+import { BOARD, isFactory, isSchool, verdict } from './judge'
 import type { Criterion, Metric, Offer, Profile } from './types'
 
 /** Une annonce telle que le site de la compagnie la publie, avant lecture. */
@@ -18,21 +19,27 @@ export function plainText(html: string): string {
 }
 const low = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘`]/g, "'").toLowerCase()
 
-const ROLE = /\b(?:pilots?|co-?pilots?|first officers?|captains?|f\/o|second[- ]in[- ]command|pilot[- ]in[- ]command|copilotes?|pilotes?|officiers? pilotes?|commandants? de bord|flugkapitan|flugzeugfuhrer\w*|kapitan|pilot(?:in|en|innen)|berufspilot\w*|verkehrsflugzeug\w*|comandantes?|copilotos?|pilotos?|primer oficial|primi? ufficial[ei]|piloti|pilota|gezagvoerder|piloot|styrman\w*|kaptajn|kapteeni|(?:flight|flying|fixed[- ]wing|cfi|cfii|ground and flight) instructors?|instructeurs? (?:de vol|pilote|avion)|fluglehrer\w*|tr[ie](?:\/tr[ie])?|sfi)\b/
+const ROLE = /\b(?:pilots?|co-?pilots?|first officers?|captains?|f\/o|second[- ]in[- ]command|pilot[- ]in[- ]command|copilotes?|pilotes?|officiers? pilotes?|commandants? de bord|flugkapitan|flugzeugfuhrer\w*|kapitan|pilot(?:in|en|innen)|berufspilot\w*|verkehrsflugzeug\w*|comandantes?|copilotos?|pilotos?|primer oficial|primi? ufficial[ei]|piloti|pilota|gezagvoerder|piloot|styrman\w*|kaptajn|kapteeni|(?:flight|flying|fixed[- ]wing|cfi|cfii|ground and flight) instructors?|instructeurs? (?:de vol|pilote|avion)|fluglehrer\w*|(?:type rating|synthetic flight) (?:instructors?|examiners?))\b/
+/** Sigles qui, en minuscules, sont des mots ailleurs (« quản trị »). */
+const SIGLE = /\b(?:TR[IE](?:\/TR[IE])?|SF[IE])\b/
 // Ce qui porte un mot du métier sans être un poste de pilote d'avion.
 const OTHER = /helico|rotor|rotary|\bas ?3[0356][0-9]\b|\bh ?1[2-7]\d\b|\br-?(?:22|44|66)\b|\bbell ?\d{3}\b|\bec ?1[2-7]\d\b|\baw ?1[0-8]9\b|\bh1[2-7]\d\b|\bh-?60\b|\buh-|black ?hawk|\bs-?[679]\d\b|drone|\bu[ac][sv]s?\b|\bs?uas\b|unmanned|remote(?:ly)?[- ]pilot|\brp[ao]s?\b|telepilot|evtol|airship|\bblimp|balloon|boat|\bship\b|vessel|ferry(?! pilot)|marine\b|maritime|\btug|barge|yacht|deckhand|catamaran|harbou?r|banquet|restaurant|\bbar\b|beverage|casino|dining|fire captain|firefight(?:er|ing) captain|police|guard|security|correctional|pilot (?:plant|project|program|scale|line|production|test(?:ing)? (?:tech|engineer)|study|store|recruit|schedul|train(?:ing|er)s? (?:admin|coord|special|manag|records)|records|admin|support|services|hiring|resource|develop|benefits|data|coordinator|assistant|payroll|relations|experience|selection|safety)|auto-?pilot|copilot (?:studio|ai|adoption|developer|engineer|365)|microsoft|software|engineer(?!ing test)|developer|mechanic|technician|techniker|maintenance|mainten|sales|recruiter|scheduler|scheduling|dispatcher|analyst|accountant|crew (?:chief|resource|planning|control)|cabin|flight attendant|steward|hostess|loadmaster|\bramp\b|driver|truck|locomotive|intern(?:ship)?\b|administrat|coordinator|nurse|paramedic|simulator (?:tech|instructor)|ground instructor|team captain|data entry|marketing|specialist|specialiste|product manager|talent pool manager|stagiaire|space (?:flight|craft)|customer|bilingual agent|spotter|photographer/
 // Rubriques et cours qui citent les pilotes, et « pilote de ligne » au sens de l'usine.
 const SECTION = /^(?:how|where|what|why|when|who|meet|featured|about|more about|learn|read)\b|\bbecom(?:e|ing) (?:an?|our)\b|\bdeven(?:ez|ir)\b|\bq ?& ?a\b|^(?:view|see|explore|discover|search|browse|find|all|our)\b.*\b(?:careers?|jobs?|openings?|positions?|vacanc\w*|opportunit\w*)|\bminimum qualifications?\b|\bpathways?\b|\bcertificate\b|\bcredit for\b|\bflying operations$|\bcareer path\b|\bcalculator\b|pilote\w* (?:de |d'|en )?(?:lignes? (?:de |d'|automat|en )|production|process|machine|installation|presse|four|chargement|projet|flux|chantier|conditionnement|qualite|performance|usine|unite)|conditionnement|packaging/
 /** Le titre annonce-t-il un poste aux commandes d'un avion ? */
-export const isPilotJob = (title: string) => { const t = low(title); return ROLE.test(t) && !OTHER.test(t) && !SECTION.test(t) && t.length < 180 }
+export const isPilotJob = (title: string) => { const t = low(title); return (ROLE.test(t) || SIGLE.test(title)) && !OTHER.test(t) && !SECTION.test(t) && t.length < 180 }
 /** Pages qui parlent de pilotes sans en recruter : écoles, cursus, services, actualités, hélicoptères. */
 export const offTopic = (url: string) => /cabin-?crew|cabin-?attendant|helico|calc|enroll|academy|flight-?school|courses?\/|\/ft\/|pathway|flight-?path|pilot-program|pilot-services|career-path|become-an?-|devenir-|drone|heli-?[kc]opter|marine-pilot|coordinator|training-chief|\/blank$|\/about-[^/]+$|(?:^|[-_/])news/.test(low(new URL(url).pathname))
 /** Une annonce déjà rangée, repassée au tri d'aujourd'hui : son titre nettoyé, ou rien si elle n'a plus sa place. */
 export function sift(o: Offer): Offer | null {
+  const said = verdict({ title: o.titleEn || o.title, url: o.url, airline: o.airline }); if (!said) return null
   if (o.live?.open) return offTopic(o.url) ? null : o
-  const title = cleanTitle(o.title), titleEn = o.titleEn && cleanTitle(o.titleEn)
+  const title = cleanTitle(o.title, o.url), titleEn = o.titleEn && cleanTitle(o.titleEn, o.url)
+  if (said === 'rubrique') return offTopic(o.url) ? null : opened(o)
   return !isPilotJob(titleEn || title) ? null : title === o.title && titleEn === o.titleEn ? o : { ...o, title, titleEn }
 }
+/** Une page qui recrute en continu, sans annonce précise. */
+export const opened = (o: Offer): Offer => ({ ...o, title: 'Pilote, candidature ouverte', titleEn: 'Pilot, open application', live: { ...o.live!, seat: 'pilot', open: true } })
 
 export function seatOf(title: string): Seat {
   const t = low(title)
@@ -191,19 +198,27 @@ export function readCriteria(title: string, text: string, country: string): { cr
 }
 
 const TITLE_NOISE = /\s*[-–|,(]*\s*(?:\(?(?:m\/?w\/?d|m\/?f\/?d|f\/?m\/?d|m\/f|f\/h|h\/f|w\/m\/d|m\/f\/x|all genders?|x\/f\/m)\)?|full[- ]time|part[- ]time|req\.?\s*#?\s*\d+|#\s*\d+|job id:? ?\d+|r-?\d{4,})\s*\)?\s*$/i
-export function cleanTitle(title: string) { let s = entities(title).replace(/\s*[-–|,]?\s*\(?\bopens? in (?:a )?new (?:tab|window)\b\)?/gi, '').replace(/\s*\(?\b(?:m\/w\/d|w\/m\/d|m\/f\/d|f\/m\/d|m\/f\/x|m\/w\/x|x\/f\/m|all genders)\b\)?/gi, '').replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
+/** Titre lisible. Un titre qui n'est qu'une adresse se lit dans la fin de cette adresse. */
+export function cleanTitle(title: string, url = '') {
+  let s = entities(entities(title)); if (/^https?:\/\//.test(s.trim())) s = (url || s).replace(/[?#].*$/, '').replace(/\/$/, '').split('/').at(-1)!.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase())
+  s = s.replace(/[»«›‹]|&raquo;/g, ' ').replace(/^\s*\[[A-Z]{2,5}\]\s*/, '').replace(/^(?:job offer|vacancy announcement for|vacancy|offre d'emploi|stellenangebot)\s*[-–:]?\s*/i, '').replace(/^.{2,40} is recruiting pilots? \((.+)\)$/i, '$1').replace(/^recruitment .* for the position of (?=\w)/i, '').replace(/[,;:\s]+$/, '')
+  s = s.replace(/\s*[-–|,]?\s*\(?\bopens? in (?:a )?new (?:tab|window)\b\)?/gi, '').replace(/\s*\(?\b(?:m\/w\/d|w\/m\/d|m\/f\/d|f\/m\/d|m\/f\/x|m\/w\/x|x\/f\/m|all genders)\b\)?/gi, '').replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
 const iso = (s?: string) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : undefined }
 const hash = (s: string) => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 33) ^ c } return (a >>> 0).toString(36) + (b >>> 0).toString(36) }
 
 /** Une annonce lue devient une offre du site. Rien du texte n'est gardé : seulement les critères et le lien. */
 export function toOffer(raw: Raw, who: Employer, today: string): Offer | null {
-  const title = cleanTitle(raw.title), until = iso(raw.until)
+  const title = cleanTitle(raw.title, raw.url), until = iso(raw.until)
   if (!isPilotJob(title) || !/^https:\/\//.test(raw.url) || (until && until < today)) return null
+  const said = verdict({ title, url: raw.url, airline: who.name }); if (!said) return null
   const body = plainText(raw.text); if (/\bhelicopter (?:pilot|rating|hours)/.test(low(body)) && !/fixed[- ]wing|aeroplane|airplane/.test(low(body))) return null
+  // Le texte tranche : une école vend une formation, une usine cherche un pilote de ligne de production.
+  if (isFactory(title, body) || (!raw.posted && !BOARD.test(raw.url) && isSchool(body))) return null
   const place = entities((raw.place ?? '').replace(/,\s*,/g, ',')).replace(/\s+/g, ' ').trim().slice(0, 80), country = (raw.country?.length === 2 ? raw.country.toUpperCase() : countryOf(raw.country ?? '')) || countryOf(place) || who.country || countryOf(title)
   const { criteria, sure, guess } = readCriteria(title, body, country), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
-  return {
+  const offer: Offer = {
     id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: stale ? 'a_confirmer' : 'ouverte', criteria, documents: ['cv'],
     live: { seat: seatOf(title), posted: iso(raw.posted), sure, ...(guess && { guess }), ...(plane && { plane: plane.name }) },
   }
+  return said === 'rubrique' ? opened(offer) : offer
 }
