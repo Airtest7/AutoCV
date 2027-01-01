@@ -39,15 +39,20 @@ export function sift(o: Offer): Offer | null {
   const title = cleanTitle(o.title, o.url), titleEn = o.titleEn && cleanTitle(o.titleEn, o.url)
   if (said === 'rubrique') return offTopic(o.url) ? null : opened(o)
   if (!isPilotJob(titleEn || title)) return null
-  const need = ratedOnly(titleEn || title, o.criteria)
-  return title === o.title && titleEn === o.titleEn && !need ? o : { ...o, title, titleEn, ...(need && { criteria: [...o.criteria, need] }) }
+  return byTitle(title === o.title && titleEn === o.titleEn ? o : { ...o, title, titleEn })
 }
-/** Un titre qui réserve le poste aux pilotes déjà qualifiés (« TYPE RATED ONLY »), quand le texte n'en avait rien dit. */
-function ratedOnly(title: string, criteria: Criterion[]): Criterion | null {
-  const t = low(title)
-  if (!/\brated\b|\bqt (?:obligatoire|exigee|requise)/.test(t) || /\b(?:non|un|not|no)[- ]?(?:type[- ]?)?rated|rated or\b|instrument rated|\bir rated/.test(t) || criteria.some(c => c.t === 'type' || c.t === 'cs25' || c.t === 'anyOf' || (c.t === 'declared' && c.key.startsWith('qt-')))) return null
-  const plane = planeIn(t)
-  return plane?.typed ? { t: 'type', names: [plane.name] } : { t: 'declared', key: `qt-${t.replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`, question: 'As-tu déjà la qualification de type que le titre de l’annonce demande ?', expect: true }
+const NOT_RATED = /\b(?:non|un|not|no)[- ]?(?:type[- ]?)?rated\b/
+/** Ce que le titre exige et que le texte n'avait pas dit : une qualification (« TYPE RATED ONLY »), l'ATPL d'un commandant, de l'expérience. Rend la même offre quand il n'y a rien à ajouter. */
+function byTitle(o: Offer): Offer {
+  const title = low(o.titleEn || o.title), slug = low(new URL(o.url).pathname).replace(/[^a-z0-9]+/g, ' '), all = `${title} ${slug}`, seat = seatOf(title), plane = planeIn(title), has = (...t: Criterion['t'][]) => c.some(x => t.includes(x.t)), key = (k: string) => `${k}-${title.replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`, asked = (k: string) => c.some(x => x.t === 'declared' && x.key.startsWith(`${k}-`))
+  let c = o.criteria, guess = o.live?.guess
+  if (NOT_RATED.test(title)) { if (has('type')) c = c.filter(x => x.t !== 'type') }
+  else if ((/\btype[- ]?rated\b/.test(all) || /\brated\b|\bqt (?:obligatoire|exigee|requise)/.test(title)) && !NOT_RATED.test(all) && !/rated or\b|(?:instrument|ir)[- ]rated/.test(title) && !has('type', 'cs25', 'anyOf') && !asked('qt')) c = [...c, plane?.typed ? { t: 'type', names: [plane.name] } : { t: 'declared', key: key('qt'), question: 'As-tu déjà la qualification de type que le titre de l’annonce demande ?', expect: true }]
+  // Un commandant sur avion de ligne a l'ATPL, même quand l'annonce accepte la CPL pour ses copilotes.
+  if (seat === 'captain' && (plane?.cs === '25' || /direct entry captain/.test(title)) && !has('anyOf') && !c.some(x => x.t === 'licence' && x.types.join() === 'ATPL')) c = has('licence') ? c.map(x => (x.t === 'licence' ? { ...x, types: ['ATPL'] } : x)) : [{ t: 'licence', types: ['ATPL'] }, ...c]
+  if (seat === 'captain' && !has('hours', 'type', 'anyOf')) { c = [...c, { t: 'hours', min: 1500 }]; guess = true }
+  if (/\bexperienced?\b/.test(title) && !/\b(?:no|without|low) (?:flight )?experience|experience not/.test(title) && !has('hours', 'type', 'anyOf') && !asked('exp')) c = [...c, { t: 'declared', key: key('exp'), question: 'As-tu déjà l’expérience que le titre de l’annonce demande ?', expect: true }]
+  return c === o.criteria && (!o.live || o.live.seat === seat) ? o : { ...o, criteria: c, ...(o.live && { live: { ...o.live, seat, ...(guess && { guess }) } }) }
 }
 /** Une page qui recrute en continu, sans annonce précise. */
 export const opened = (o: Offer): Offer => ({ ...o, title: 'Pilote, candidature ouverte', titleEn: 'Pilot, open application', live: { ...o.live!, seat: 'pilot', open: true } })
@@ -55,7 +60,7 @@ export const opened = (o: Offer): Offer => ({ ...o, title: 'Pilote, candidature 
 export function seatOf(title: string): Seat {
   const t = low(title)
   if (/cadet|trainee|ab.?initio|\bmpl\b|apprenti/.test(t)) return 'cadet'
-  const fo = /first officer|f\/o|co-?pilot|second[- ]in[- ]command|\bsic\b|officier pilote|primer oficial|ufficial|styrman/.test(t), captain = /captain|\bpic\b|pilot[- ]in[- ]command|commandant|kapit|comandante|gezagvoerder|kaptajn|kapteeni/.test(t)
+  const fo = /first officer|f\/o|co-?pilot|second[- ]in[- ]command|\bsic\b|officier pilote|primer oficial|ufficial|styrman/.test(t), captain = /captain|\bchief pilot|chef pilote|\bpic\b|pilot[- ]in[- ]command|commandant|kapit|comandante|gezagvoerder|kaptajn|kapteeni/.test(t)
   if (/instruct|fluglehrer|\bcfii?\b|\btr[ie]\b|\bsfi\b|examiner/.test(t)) return 'instructor'
   return fo ? 'fo' : captain ? 'captain' : 'pilot'
 }
@@ -226,10 +231,10 @@ export function toOffer(raw: Raw, who: Employer, today: string): Offer | null {
   // Le texte tranche : une école vend une formation, une usine cherche un pilote de ligne de production.
   if (isFactory(title, body, raw.url) || (!raw.posted && !BOARD.test(raw.url) && isSchool(body))) return null
   const place = entities((raw.place ?? '').replace(/,\s*,/g, ',')).replace(/\s+/g, ' ').trim().slice(0, 80), country = (raw.country?.length === 2 ? raw.country.toUpperCase() : countryOf(raw.country ?? '')) || countryOf(place) || who.country || countryOf(title)
-  const { criteria, sure, guess } = readCriteria(title, body, country), need = ratedOnly(title, criteria), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
+  const { criteria, sure, guess } = readCriteria(title, body, country), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
   const offer: Offer = {
-    id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: stale ? 'a_confirmer' : 'ouverte', criteria: need ? [...criteria, need] : criteria, documents: ['cv'],
+    id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: stale ? 'a_confirmer' : 'ouverte', criteria, documents: ['cv'],
     live: { seat: seatOf(title), posted: iso(raw.posted), sure, ...(guess && { guess }), ...(plane && { plane: plane.name }) },
   }
-  return said === 'rubrique' ? opened(offer) : offer
+  return said === 'rubrique' ? opened(offer) : byTitle(offer)
 }

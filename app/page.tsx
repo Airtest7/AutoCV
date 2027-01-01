@@ -17,7 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Home() {
-  const t = await getT(), inside = !!(await currentUser()), first = matches(START, t), start = inside ? '/offres' : '/connexion', jobs = first.rows.slice(0, 3), near = nearest(START, t)
+  const t = await getT(), inside = !!(await currentUser()), first = matches(START, t), start = inside ? '/offres' : '/connexion', jobs = first.rows.filter(r => r.sure).slice(0, 3), near = nearest(START, t)
   const scans: [string, string, string][] = [['scan_0412.jpg', t('Certificat médical'), t('Classe 1, jusqu’au 14/09/2027', 'Class 1, until 14 Sep 2027')], ['IMG_2231.jpg', t('Licence'), 'CPL(A) EASA, IR/ME'], ['CV final v3.pdf', 'CV', t('230 h, dont 110 h commandant de bord', '230 h, including 110 h PIC')], ['logbook.pdf', t('Carnet de vol'), t('32 h multimoteur, 41 h IFR', '32 h multi-engine, 41 h IFR')]]
   const list: [string, boolean][] = [[t('Choisir les offres', 'Choose the jobs'), true], [t('Créer le compte carrière', 'Create the career account'), false], [t('Remplir le formulaire', 'Fill in the form'), false], [t('Valider le CV et la lettre', 'Approve the resume and letter'), true], [t('Déposer les pièces', 'Upload the documents'), false], [t('Passer le captcha', 'Solve the captcha'), true], [t('Envoyer les e-mails', 'Send the e-mails'), true], [t('Noter chaque étape dans le suivi', 'Log every step in the tracking'), false]]
   const asks: [string, string][] = [

@@ -10,7 +10,7 @@ const { db, savePostings } = await import('../lib/db')
 const { readAnswers, START, writeAnswers } = await import('../lib/answers')
 const { fr, translator } = await import('../lib/i18n'), en = translator('en')
 const job = (id: string, criteria: Offer['criteria'], extra: Partial<Offer> = {}): Offer => ({ id, code: 'ABC', airline: `Air ${id}`, title: 'Copilote A320', titleEn: 'First Officer A320', place: 'Lyon', country: 'FR', url: `https://${id}.example/jobs/1`, checkedAt: '2027-01-01', status: 'ouverte', documents: ['cv'], criteria, live: { sure: true, posted: '2999-01-01' } as Offer['live'], ...extra })
-savePostings('essai', 'essai', [job('ouvert', [{ t: 'licence', types: ['CPL'] }, { t: 'mcc' }]), job('presque', [{ t: 'hours', min: 210 }]), job('fermee', [], { status: 'fermee' }), job('aconfirmer', [], { status: 'a_confirmer' }), job('douteuse', [], { live: { sure: false, posted: '2999-01-01' } as Offer['live'] })])
+savePostings('essai', 'essai', [job('ouvert', [{ t: 'licence', types: ['CPL'] }, { t: 'mcc' }, { t: 'hours', min: 150 }]), job('presque', [{ t: 'hours', min: 210 }]), job('fermee', [], { status: 'fermee' }), job('aconfirmer', [], { status: 'a_confirmer' }), job('douteuse', [], { live: { sure: false, posted: '2999-01-01' } as Offer['live'] })])
 const { demo, matches, nearest, profileFrom, stats } = await import('../lib/landing')
 after(() => { db().close(); rmSync(process.env.DATA_DIR!, { recursive: true }) })
 
@@ -53,4 +53,18 @@ test('un poste réservé aux pilotes qualifiés, une place d’instructeur ou un
   assert.equal(stale.status, 'a_confirmer'); assert.equal(catalog([stale]).find(o => o.id === 'zimex-atr')!.status, 'a_confirmer'); assert.equal(catalog([{ ...stale, status: 'ouverte' }]).find(o => o.id === 'zimex-atr')!.status, 'ouverte')
   savePostings('essai2', 'essai2', [rated, odd, plain, teach]); const now = Date.now; Date.now = () => now() + 120_000
   try { const ids = matches({ ...START, hours: 1500 }, fr); assert.ok(ids.total > 0); const all = [START, { ...START, hours: 1500 }].flatMap(a => matches(a, fr).rows.map(r => r.id)); for (const o of [rated, odd, teach]) assert.ok(!all.includes(o.id), o.title); assert.ok(all.includes(plain.id)) } finally { Date.now = now }
+})
+
+test('le titre complète les critères : ATPL d’un commandant de ligne, chef pilote, expérience, titre ouvert aux non-qualifiés', async () => {
+  const { sift, toOffer } = await import('../lib/posting'), ad = (title: string, path: string, text = '') => toOffer({ title, url: `https://air.example/${path}`, posted: '2026-12-20', text: `We are hiring. CPL or ATPL with ME/IR required. ${text} Apply now with your CV and licences.` }, { code: 'AIR', name: 'Air Exemple', country: 'FR' } as never, '2027-01-01')!
+  const licence = (o: Offer) => o.criteria.flatMap(c => (c.t === 'licence' ? c.types : []))
+  assert.deepEqual(licence(ad('Direct Entry Captain', 'a')), ['ATPL']); assert.deepEqual(licence(ad('Captain A320', 'b', 'Minimum 3000 hours total time.')), ['ATPL']); assert.ok(licence(ad('Captain PC-12', 'c')).includes('CPL')); assert.ok(licence(ad('Captains and First Officers A320', 'd')).includes('CPL'))
+  const chief = ad('Assistant Chief Pilot', 'e'); assert.equal(chief.live!.seat, 'captain'); assert.ok(chief.live!.guess && chief.criteria.some(c => c.t === 'hours' && c.min === 1500))
+  assert.equal(ad('First Officer A330, Airbus Widebody Experience', 'f').criteria.at(-1)!.t, 'declared'); assert.ok(!ad('First Officer A320, no experience required', 'g').criteria.some(c => c.t === 'declared'))
+  assert.ok(ad('ATR Captains', 'jobs/atr-type-rated-captains').criteria.some(c => c.t === 'type')); assert.ok(!ad('B737 Type Rated and Non Type Rated Captains', 'h', 'Minimum 500 hours on type B737.').criteria.some(c => c.t === 'type'))
+  for (const o of [chief, ad('Direct Entry Captain', 'a'), ad('First Officer A330, Airbus Widebody Experience', 'f')]) assert.equal(sift(o), o, o.title)
+  // Sans minimum écrit, l'annonce est à vérifier ; un commandant n'est jamais proposé à un CPL.
+  const quiet = ad('First Officer ATR', 'i'), clear = ad('First Officer Dash 8', 'j', 'Minimum 200 hours total time.'); savePostings('essai3', 'essai3', [{ ...quiet, airline: 'Air Muet' }, { ...clear, airline: 'Air Clair' }, { ...ad('Captain Dash 8', 'k', 'Minimum 1500 hours total time.'), airline: 'Air Chef' }])
+  const now = Date.now; Date.now = () => now() + 240_000
+  try { const m = matches({ ...START, hours: 1500 }, fr), row = (n: string, x = m) => x.rows.find(r => r.airline === n); assert.ok(m.maybe >= 1); assert.equal(row('Air Clair')?.sure, true); assert.ok(!row('Air Chef')); assert.equal(m.rows.findLastIndex(r => r.sure) < m.rows.findIndex(r => !r.sure) || m.rows.every(r => r.sure), true); assert.ok(matches({ ...START, licence: 'ATPL', hours: 2000 }, fr).rows.some(r => r.airline === 'Air Chef')) } finally { Date.now = now }
 })

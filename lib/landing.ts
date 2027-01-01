@@ -21,23 +21,24 @@ function open() {
 }
 export const stats = () => open().stats
 
-export type Row = { id: string; code: string; airline: string; title: string; place: string; /** Jours depuis la publication, quand l'annonce le dit. */ days: number | null }
+export type Row = { id: string; code: string; airline: string; title: string; place: string; /** Jours depuis la publication, quand l'annonce le dit. */ days: number | null; /** L'annonce dit ses minimums. */ sure: boolean }
 /** Le médical classe 1 et l'anglais niveau 4 sont supposés acquis, sans qualification de type, et la page le dit. */
 const supposed = (a: Answers) => profileFrom(a, { ...emptyProfile, medical: { ...emptyProfile.medical, cls: '1' }, languages: { en: 4 }, types: [] })
 export type Near = { code: string; airline: string; title: string; gap: string }
 /** Ce que la page d'accueil ne demande pas mais qui ferme vraiment un poste : une qualification, ou des heures précises. Dans le doute, l'offre ne compte pas. */
-const closed = (o: Offer, p: Profile) => evaluate(o, p).checks.some((c, i) => { const k = o.criteria[i]; return c.state === 'ko' || (c.state === 'unknown' && (['type', 'cs25', 'rating'].includes(k.t) || (k.t === 'declared' && k.key.startsWith('qt-')) || (k.t === 'hours' && !(k.of === 'pic' && k.min <= 100)))) })
+const closed = (o: Offer, p: Profile) => evaluate(o, p).checks.some((c, i) => { const k = o.criteria[i]; return c.state === 'ko' || (c.state === 'unknown' && (['type', 'cs25', 'rating'].includes(k.t) || (k.t === 'declared' && /^(?:qt|exp)-/.test(k.key)) || (k.t === 'hours' && !(k.of === 'pic' && k.min <= 100)))) })
+/** Une annonce trouvée en ligne qui ne donne pas ses heures minimum : elle est montrée à part, à vérifier. */
+const silent = (o: Offer) => !!o.live && !o.live.checked && (!!o.live.guess || (seat(o) !== 'cadet' && !/non[- ]?type|low[- ]?hour|no experience|graduate|entry level/i.test(o.titleEn || o.title) && !o.criteria.some(c => ['hours', 'hoursByTraining', 'pic', 'anyOf'].includes(c.t))))
 /** Offres que ces réponses n'écartent pas, les plus récentes d'abord. */
-export function matches(a: Answers, t: T): { total: number; rows: Row[] } {
-  const p = supposed(a), list = open().offers.filter(o => !closed(o, p)), seen = new Set<string>(), rows: Row[] = []
-  for (const o of [...list].sort((x, y) => (y.live?.posted ?? '').localeCompare(x.live?.posted ?? ''))) {
+export function matches(a: Answers, t: T): { total: number; maybe: number; rows: Row[] } {
+  const p = supposed(a), list = open().offers.filter(o => !closed(o, p) && (seat(o) !== 'captain' || (a.licence === 'ATPL' && (!silent(o) || a.hours >= 3000)))), seen = new Set<string>(), rows: Row[] = [], sure = list.filter(o => !silent(o)), recent = (l: Offer[]) => [...l].sort((x, y) => (y.live?.posted ?? '').localeCompare(x.live?.posted ?? ''))
+  for (const o of [...recent(sure), ...recent(list.filter(silent))]) {
     if (rows.length === 7) break
     if (seen.has(o.airline)) continue
-    seen.add(o.airline); rows.push({ id: o.id, code: o.code, airline: o.airline, title: t.lang === 'en' ? o.titleEn : o.title, place: t(o.place) || countryName(o.country, t.lang), days: o.live?.posted ? Math.max(0, Math.floor((Date.now() - Date.parse(o.live.posted)) / 86_400_000)) : null })
+    seen.add(o.airline); rows.push({ id: o.id, code: o.code, airline: o.airline, title: t.lang === 'en' ? o.titleEn : o.title, place: t(o.place) || countryName(o.country, t.lang), days: o.live?.posted ? Math.max(0, Math.floor((Date.now() - Date.parse(o.live.posted)) / 86_400_000)) : null, sure: !silent(o) })
   }
-  return { total: list.length, rows }
+  return { total: sure.length, maybe: list.length - sure.length, rows }
 }
-
 /** L'offre à laquelle il manque le moins d'heures, et rien d'autre. */
 export function nearest(a: Answers, t: T): Near | null {
   const p = supposed(a)
