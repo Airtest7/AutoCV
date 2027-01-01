@@ -5,21 +5,25 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { cleanCv, parseCv, type Cv } from '../lib/cv'
-import { dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
+import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, setDocLabel, draftsSent, dropDraft, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
+import { companyKey } from '../lib/contacts'
 import { cleanMail, isEmail, type Mail } from '../lib/mail'
+import { checkDrafts, imapProblem } from '../lib/drafts'
 import { providerOf, SERVERS } from '../lib/providers'
 import { sendVia, serverProblem, smtpProblem } from '../lib/smtp'
 import { canApply } from '../lib/ready'
 import { READABLE } from '../lib/read'
 import { classify, iso, mergeProfile, pdfRead, readCv, sniff } from '../lib/extract'
 import { aiReady } from '../lib/tailor'
-import { DOC_KINDS, emptyProfile, STAGES, type DocKind, type Profile, type Stage, type Track } from '../lib/types'
+import { DOC_KINDS, emptyProfile, STAGES, type DocKind, type MailMode, type Profile, type Stage, type Track } from '../lib/types'
 
 const MAX = 10 * 1024 * 1024
 const isLang = (l: unknown): l is 'fr' | 'en' => l === 'fr' || l === 'en', isDay = (d: unknown): d is string => typeof d === 'string' && (d === '' || !!iso(d))
 /** Langue d'une lettre, quand son texte le dit clairement. */
 const letterLanguage = (text: string) => { const f = /madame|monsieur|motivation|cordialement|salutations/i.test(text), e = /dear |sincerely|regards|application|yours/i.test(text); return f === e ? null : f ? 'fr' : 'en' }
+/** Nom d'une pièce jointe : pas de caractère refusé par un système de fichiers. */
+const docLabel = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100)
 const isKind = (k: unknown): k is DocKind => typeof k === 'string' && k in DOC_KINDS
 
 export async function authenticate(_: string | null, form: FormData): Promise<string | null> {
@@ -30,7 +34,7 @@ export async function authenticate(_: string | null, form: FormData): Promise<st
 }
 export async function logout() { await closeSession(); redirect('/') }
 
-export type DropResult = { added: { name: string; kind: DocKind }[]; refused: { name: string; why: string }[]; filled: string[]; reading: number }
+export type DropResult = { added: { id: string; name: string; kind: DocKind }[]; refused: { name: string; why: string }[]; filled: string[]; reading: number }
 export async function dropFiles(form: FormData): Promise<DropResult> {
   const user = await requireUser()
   const offerId = form.get('offerId') ? String(form.get('offerId')) : null
@@ -51,8 +55,8 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
     const said = form.get('lang'), lang = kind !== 'lettre' ? null : isLang(said) ? said : letterLanguage(text)
     // Une seule lettre générale par langue : la nouvelle remplace l'ancienne.
     if (kind === 'lettre' && !offerId && isLang(said)) for (const d of listDocs(user.id)) if (d.kind === 'lettre' && !d.offerId && d.lang === said) removeDoc(user.id, d.id)
-    const id = addDoc(user.id, { kind, filename: name, mime, offerId, lang }, data)
-    res.added.push({ name, kind })
+    const id = addDoc(user.id, { kind, filename: name, mime, offerId, lang, label: kind === 'perso' ? docLabel(name.replace(/\.[a-z0-9]{2,4}$/i, '')) : null }, data)
+    res.added.push({ id, name, kind })
     if (kind === 'cv' && !offerId) saveCv(user.id, '', null)
     if (kind === 'cv' && !offerId && text) {
       const profile = editProfile(user.id, p => { const m = mergeProfile(p, readCv(text, lines), { name, kind }); res.filled.push(...m.filled); return m.profile })
@@ -69,6 +73,8 @@ function forgetCv(userId: string, id: string, kind?: DocKind) {
   if (d && !d.offerId && (d.kind === 'cv' || kind === 'cv')) saveCv(userId, '', null)
 }
 export async function changeKind(id: string, kind: DocKind) { const u = await requireUser(); if (isKind(kind)) { forgetCv(u.id, id, kind); setDocKind(u.id, id, kind) } revalidatePath('/', 'layout') }
+/** Le candidat nomme son fichier comme il veut : c'est le nom que la compagnie verra. */
+export async function renameDoc(id: string, label: string) { const u = await requireUser(), name = docLabel(label); if (name) setDocLabel(u.id, id, name); revalidatePath('/', 'layout') }
 export async function deleteDoc(id: string) { const u = await requireUser(); forgetCv(u.id, id); removeDoc(u.id, id); revalidatePath('/', 'layout') }
 
 /** Chaque champ est enregistré seul, par son chemin (« hours.mep.pic ») : une lecture en cours n'est pas écrasée. */
@@ -108,25 +114,41 @@ export async function addOperator(c: { name: string; code: string; country: stri
   revalidatePath('/', 'layout')
   return null
 }
-/** Relie la boîte du candidat après un essai réussi, envoyé à lui-même et à personne d'autre. */
+/** Plusieurs compagnies d'un coup, avec les adresses de l'annuaire. Renvoie combien ont été ajoutées. */
+export async function addOperators(keys: string[]): Promise<number> {
+  const u = await requireUser(), wanted = new Set(Array.isArray(keys) ? keys.slice(0, 500) : []), mine = new Set(listContacts(u.id).map(o => o.email!.toLowerCase())); let n = 0
+  for (const c of directory()) {
+    if (!c.email || c.ask === 1 || !wanted.has(companyKey(c)) || mine.has(c.email.toLowerCase()) || mine.size >= 500 || !isEmail(c.email)) continue
+    addContact(u.id, { name: c.name, code: c.code, country: c.country, email: c.email }); mine.add(c.email.toLowerCase()); n++
+  }
+  revalidatePath('/', 'layout'); return n
+}
+/** Relie la boîte du candidat : le site vérifie qu'il peut y ranger des brouillons. Rien n'est lu, rien n'est envoyé. */
 export async function linkMailbox(form: FormData): Promise<string | null> {
   const u = await requireUser(), text = (k: string) => String(form.get(k) ?? '').trim().slice(0, 300)
   const address = text('address').toLowerCase(), provider = providerOf(address), raw = String(form.get('password') ?? '').slice(0, 300)
   if (!isEmail(address) || !provider) return "Cette adresse e-mail n'est pas valide."
   if (provider === 'outlook') return 'Les boîtes Outlook ne sont pas encore prises en charge.'
   if (!raw.trim()) return 'Il manque le mot de passe.'
-  const known = SERVERS[provider], host = known?.host ?? text('host').toLowerCase(), port = known?.port ?? Number(text('port'))
-  const problem = known ? null : await serverProblem(host, port)
+  const known = SERVERS[provider], imap = known?.imap ?? text('imap').toLowerCase(), host = known?.host ?? (text('host').toLowerCase() || imap.replace(/^imap\./, 'smtp.')), port = known?.port ?? (Number(text('port')) || 465)
+  const problem = known ? null : await serverProblem(imap, 993) ?? (text('host') ? await serverProblem(host, port) : null)
   if (problem) return problem
   // Google affiche ses mots de passe d'application avec des espaces, qui n'en font pas partie.
-  const box = { address, host, port, login: known ? address : text('login') || address, password: known ? raw.replace(/\s/g, '') : raw }, p = getProfile(u.id)
-  try { await sendVia(box, { from: { name: `${p.firstName} ${p.lastName}`.trim(), address }, to: address, subject: 'Essai : ta boîte est reliée', body: "Bonjour,\n\nSi tu lis ce message, tes candidatures peuvent partir de cette adresse.\nAucun opérateur n'a reçu d'e-mail. Les envois réels restent coupés tant que tu ne les actives pas.\n\nAuto CV pilote" }) }
-  catch (e) { return smtpProblem(e) }
+  const box = { address, host, port, imap, login: known ? address : text('login') || address, password: known ? raw.replace(/\s/g, '') : raw }
+  try { await checkDrafts({ ...box, live: false }) } catch (e) { return imapProblem(e) }
   saveMailbox(u.id, box)
   revalidatePath('/', 'layout')
   return null
 }
-export async function setRealMail(live: boolean) { const u = await requireUser(); setMailboxLive(u.id, live === true); revalidatePath('/', 'layout') }
+/** L'envoi direct ne s'active qu'après un essai réussi, envoyé au candidat lui-même et à personne d'autre. */
+export async function setRealMail(live: boolean): Promise<string | null> {
+  const u = await requireUser(), box = getMailbox(u.id), p = getProfile(u.id); if (!box) return null
+  if (live === true) {
+    const problem = SERVERS[providerOf(box.address) ?? 'autre'] ? null : await serverProblem(box.host, box.port); if (problem) return problem
+    try { await sendVia(box, { from: { name: `${p.firstName} ${p.lastName}`.trim(), address: box.address }, to: box.address, subject: 'Essai : tes candidatures peuvent partir de cette adresse', body: "Bonjour,\n\nSi tu lis ce message, l'envoi direct fonctionne.\nAucune compagnie n'a reçu d'e-mail.\n\nAuto CV pilote" }) } catch (e) { return smtpProblem(e) }
+  }
+  setMailboxLive(u.id, live === true); revalidatePath('/', 'layout'); return null
+}
 export async function unlinkMailbox() { const u = await requireUser(); dropMailbox(u.id); revalidatePath('/', 'layout') }
 
 export async function dropOperator(offerId: string) { const u = await requireUser(); removeContact(u.id, offerId); revalidatePath('/', 'layout') }
@@ -178,17 +200,17 @@ export async function sendInput(applicationId: string, input: LiveInput) {
 }
 
 /** Le serveur revérifie tout : seules les offres ouvertes, éligibles et complètes partent. */
-export async function apply(offerIds: string[], mandate: boolean, real: boolean) {
+export async function apply(offerIds: string[], mandate: boolean, mode: MailMode) {
   const u = await requireUser()
   if (!mandate) return
   // La page affichait un autre mode que le réglage actuel : rien ne part sur un malentendu.
-  const live = !!getMailbox(u.id)?.live
-  if (live !== real) { revalidatePath('/', 'layout'); return 'Le réglage de ta boîte a changé entre-temps. Vérifie, puis renvoie.' }
+  const box = getMailbox(u.id), now: MailMode = !box ? 'test' : box.live ? 'send' : 'draft'
+  if (now !== mode) { revalidatePath('/', 'layout'); return 'Le réglage de ta boîte a changé entre-temps. Vérifie, puis renvoie.' }
   const profile = getProfile(u.id), docs = listDocs(u.id), mails = getMails(u.id)
   for (const id of offerIds) {
     const offer = offerFor(u.id, id)
     if (!offer || !canApply(offer, profile, docs, mails)) continue
-    createApplication(u.id, id, live && !!offer.email)
+    createApplication(u.id, id, offer.email ? now : 'test')
     dropProposal(u.id, id)
   }
   revalidatePath('/', 'layout')
@@ -207,6 +229,11 @@ export async function answer(applicationId: string, form: FormData) {
   requeueAnswered(u.id)
   revalidatePath('/', 'layout')
 }
+
+/** Le candidat a appuyé sur Envoyer dans sa messagerie : ces candidatures passent dans le suivi. */
+export async function markSent(ids: string[]) { const u = await requireUser(); if (Array.isArray(ids)) draftsSent(u.id, ids.slice(0, 1000).map(String)); revalidatePath('/', 'layout') }
+/** Brouillon jeté ou à refaire : l'offre revient dans la liste. */
+export async function redoDraft(id: string) { const u = await requireUser(); dropDraft(u.id, String(id)); revalidatePath('/', 'layout') }
 
 /** Envoi incertain : c'est le candidat, après vérification, qui tranche. */
 export async function settle(applicationId: string, arrived: boolean) {

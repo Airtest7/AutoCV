@@ -1,6 +1,7 @@
 import type { Browser } from 'playwright-core'
 import { getAnswers, getCvs, getMailbox, getMails, keepSent, offerFor, getLetters, getProfile, listDocs, logEvent, markAccountReady, markSubmitStarted, pickDoc, pickLetter, readDoc, requeue, setMailboxLive, setStatus, siteAccount, type Job } from '../lib/db'
 import { letterFor, letterLang } from '../lib/letter'
+import { imapProblem, saveDraft } from '../lib/drafts'
 import { MAIL_BYTES, mailFor } from '../lib/mail'
 import { cvPdf, letterPdf } from '../lib/pdf'
 import { handOver } from './live'
@@ -28,20 +29,35 @@ async function pieces(userId: string, offer: Offer) {
   return { profile, letter, file }
 }
 
+/** Le fichier porte le nom choisi par le candidat, avec son extension d'origine. */
+export const attachmentName = (d: { label?: string | null; filename: string }) => { const ext = d.filename.match(/\.[a-z0-9]{2,4}$/i)?.[0] ?? '', name = d.label?.replace(/[\u0000-\u001f/\\:"]/g, ' ').replace(/\s+/g, ' ').trim(); return !name ? d.filename : name.toLowerCase().endsWith(ext.toLowerCase()) ? name : name + ext }
+
 async function processMail(job: Job, offer: Offer) {
   const { profile, file } = await pieces(job.userId, offer), mail = mailFor(getMails(job.userId), offer, profile)
   const files: Attachment[] = [], missing: DocKind[] = []
   for (const kind of mail.docs) { const f = file(kind); if (f) files.push({ filename: f.name, contentType: f.mimeType, content: f.buffer }); else missing.push(kind) }
+  const personal = listDocs(job.userId); let lost = false
+  for (const id of mail.files ?? []) { const d = personal.find(x => x.id === id), f = d && readDoc(job.userId, id); if (f) files.push({ filename: attachmentName(f.doc), contentType: f.doc.mime, content: f.data }); else lost = true }
   const stop = (label: string) => { logEvent(job.id, "L'agent attend ta réponse"); setStatus(job.id, 'needs_you', { asks: [{ type: 'human', label }] }) }
   if (missing.length) { logEvent(job.id, "L'agent attend ta réponse"); return setStatus(job.id, 'needs_you', { asks: missing.map(kind => ({ type: 'document', kind, label: DOC_KINDS[kind] })) }) }
+  if (lost) return stop("Un fichier joint à cet e-mail n'est plus dans ton dossier. Ouvre l'e-mail, vérifie les pièces jointes, puis reprends.")
   if (files.reduce((n, f) => n + f.content.length, 0) > MAIL_BYTES) return stop('Les pièces jointes dépassent 15 Mo. Retires-en, ou dépose des fichiers plus légers, puis relance.')
   logEvent(job.id, `E-mail prêt pour ${offer.email}, ${files.length} ${files.length > 1 ? 'pièces jointes' : 'pièce jointe'}`)
+  if (job.mode === 'draft') {
+    const box = getMailbox(job.userId); if (!box) return stop('Ta boîte n’est plus reliée. Relie-la dans « Ma boîte », puis reprends.')
+    try {
+      await saveDraft(box, { from: { name: `${profile.firstName} ${profile.lastName}`.trim(), address: box.address }, to: offer.email!, subject: mail.subject, body: mail.body, files })
+      keepSent(job.id, { to: offer.email!, replyTo: box.address, subject: mail.subject, body: mail.body, files: files.map(f => f.filename) })
+      logEvent(job.id, `Brouillon déposé dans ${box.address}`); setStatus(job.id, 'drafted')
+    } catch (e) { console.error(job.id, (e as Error).message); stop(imapProblem(e)) }
+    return
+  }
   // Un envoi réel sans boîte active s'arrête : il ne part ni ailleurs, ni en test.
   const ready = () => { const b = getMailbox(job.userId); return b?.live ? b : null }
-  const off = () => stop('Les envois réels sont coupés. Active-les dans « Ma boîte », puis reprends.')
-  if (job.real) { if (!ready()) return off(); await waitTurn(job.userId) }
-  const box = job.real ? ready() : null
-  if (job.real && !box) return off()
+  const off = () => stop('L’envoi direct est coupé. Active-le dans « Ma boîte », puis reprends.')
+  if (job.mode === 'send') { if (!ready()) return off(); await waitTurn(job.userId) }
+  const box = job.mode === 'send' ? ready() : null
+  if (job.mode === 'send' && !box) return off()
   const from = box?.address ?? profile.email
   let sending = false
   try {

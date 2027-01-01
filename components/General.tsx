@@ -6,12 +6,12 @@ import { CvEditor } from './CvEditor'
 import type { Mail } from '../lib/mail'
 import type { DocKind } from '../lib/types'
 import { useT } from './Lang'
-import { MailEditor, type Line } from './MailEditor'
+import { MailEditor, type Extra, type Line } from './MailEditor'
 import { Segments } from './ui'
 import { Upload } from './Upload'
 
 type File = { id: string; name: string } | null
-export function General({ file, letterFiles, cv: initial, fr, en, mails, lines, have }: { mails: Record<'fr' | 'en', Mail>; lines: Record<'fr' | 'en', Line[]>; have: DocKind[]; file: File; letterFiles: Record<'fr' | 'en', File>; cv: Cv | null; fr: string; en: string }) {
+export function General({ file, letterFiles, cv: initial, fr, en, mails, lines, have, extras }: { extras: Extra[]; mails: Record<'fr' | 'en', Mail>; lines: Record<'fr' | 'en', Line[]>; have: DocKind[]; file: File; letterFiles: Record<'fr' | 'en', File>; cv: Cv | null; fr: string; en: string }) {
   const t = useT(), [cv, setCv] = useState(initial ?? emptyCv), [savedCv, setSavedCv] = useState(cv), [open, setOpen] = useState(false)
   const [lang, setLang] = useState<'fr' | 'en'>(t.lang), [text, setText] = useState({ fr, en }), [saved, setSaved] = useState({ fr, en }), [write, setWrite] = useState(false)
   const [mailLang, setMailLang] = useState<'fr' | 'en'>(t.lang), [mail, setMail] = useState(mails), [savedMail, setSavedMail] = useState(mails)
@@ -54,7 +54,7 @@ export function General({ file, letterFiles, cv: initial, fr, en, mails, lines, 
         <div className="pile">
           <div><Segments label={t("Langue de l'e-mail", 'E-mail language')} value={mailLang} options={LANGS} onPick={setMailLang} /></div>
           <p className="petit gris" style={{ paddingLeft: 4 }}>{t("Il sert pour les opérateurs à qui l'on postule par e-mail. Tu pourras le changer pour chacun.", 'Used for operators that take applications by e-mail. You can change it for each one.')}</p>
-          <MailEditor mail={mail[mailLang]} lines={lines[mailLang]} docs={have} onChange={m => setMail({ ...mail, [mailLang]: m })} />
+          <MailEditor mail={mail[mailLang]} lines={lines[mailLang]} docs={have} files={extras} onChange={m => setMail({ ...mail, [mailLang]: m })} />
           <div><button className="btn main" disabled={mail[mailLang] === savedMail[mailLang] || pending} onClick={() => run(async () => { await updateMail(mailLang === 'fr' ? '' : 'en', mail[mailLang]); setSavedMail({ ...savedMail, [mailLang]: mail[mailLang] }) })}>{mail[mailLang] === savedMail[mailLang] ? t('E-mail enregistré', 'E-mail saved') : t('Enregistrer', 'Save')}</button></div>
         </div>
       </section>

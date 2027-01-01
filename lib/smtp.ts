@@ -20,7 +20,7 @@ for (const [net, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10]] as [strin
 export async function serverProblem(host: string, port: number): Promise<string | null> {
   if (process.env.SMTP_LOCAL === '1' && host === '127.0.0.1') return null
   if (isIP(host) || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)) return "Le nom du serveur n'est pas valide."
-  if (port !== 465 && port !== 587) return 'Le port doit être 465 ou 587.'
+  if (![465, 587, 993].includes(port)) return 'Le port doit être 465 ou 587.'
   const found = await lookup(host, { all: true }).catch(() => [])
   if (!found.length) return "Ce serveur est introuvable. Vérifie son nom."
   return found.some(a => inside.check(a.address, isIPv6(a.address) ? 'ipv6' : 'ipv4')) ? "Ce serveur n'est pas accessible." : null

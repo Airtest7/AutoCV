@@ -4,6 +4,7 @@ import { Tracking, type Item, type View } from '../../components/Tracking'
 import { requireUser } from '../../lib/auth'
 import { getMailbox, getSent, listApplications, listTracks, offerFor } from '../../lib/db'
 import { getT } from '../../lib/lang'
+import { providerOf, SERVERS } from '../../lib/providers'
 
 export default async function Page() {
   const t = await getT(), user = await requireUser(), sent = getSent(user.id), box = getMailbox(user.id), tracks = listTracks(user.id), today = new Date().toISOString().slice(0, 10)
@@ -19,8 +20,8 @@ export default async function Page() {
   return (
     <Shell userId={user.id} at="candidatures">
       <div className="tete"><h1>{t('Tes candidatures', 'Your applications')}</h1>{none ? <p>{t("Rien pour l'instant.", 'Nothing yet.')} <Link href="/offres">{t('Choisis tes offres', 'Choose your jobs')}</Link>{t(', ou ajoute une candidature faite ailleurs.', ', or add an application made elsewhere.')}</p> : <p>{t('Chaque envoi arrive ici tout seul. Change l’étape quand tu as une nouvelle.', 'Everything you send lands here by itself. Change the stage when you hear back.')}</p>}</div>
-      {apps.length > 0 && <TestMode from={box?.live ? box.address : null} />}
-      <Tracking apps={apps} items={[...items, ...mine]} today={today} />
+      {apps.length > 0 && <TestMode box={box} />}
+      <Tracking apps={apps} items={[...items, ...mine]} today={today} box={box && { address: box.address, web: SERVERS[providerOf(box.address) ?? 'autre']?.web ?? null }} />
     </Shell>
   )
 }

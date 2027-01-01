@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { useState, useTransition, type DragEvent } from 'react'
-import { changeKind, deleteDoc, dropFiles, type DropResult } from '../app/actions'
+import { changeKind, deleteDoc, dropFiles, renameDoc, type DropResult } from '../app/actions'
 import type { Sections, Slot } from '../lib/checklist'
 import type { Doc } from '../lib/db'
 import { DOC_KINDS, type DocKind } from '../lib/types'
@@ -44,7 +44,7 @@ export function Pieces({ docs, sections }: { docs: Doc[]; sections: Sections }) 
         <button className="lien rouge" disabled={pending} onClick={() => start(() => deleteDoc(d.id))} aria-label={`${t('Supprimer', 'Delete')} ${d.filename}`}>{t('Supprimer', 'Delete')}</button>
       </li>))}</ul>)
 
-  const have = (k: DocKind) => docs.filter(d => d.kind === k), loose = docs.filter(d => d.kind === 'autre'), one = result?.added.length === 1
+  const have = (k: DocKind) => docs.filter(d => d.kind === k), perso = have('perso'), loose = docs.filter(d => d.kind === 'autre'), one = result?.added.length === 1
   const row = (s: Slot) => {
     const mine = have(s.kind), label = t(DOC_KINDS[s.kind])
     return (
@@ -74,6 +74,9 @@ export function Pieces({ docs, sections }: { docs: Doc[]; sections: Sections }) 
       {loose.length > 0 && <section className="groupe"><h2>{t('À classer', 'To sort')}</h2><div className="carte pad" style={{ paddingBlock: 16 }}><p className="petit gris">{t("Choisis le type de ces fichiers pour que les agents puissent s'en servir.", 'Choose what these files are so the agents can use them.')}</p>{files(loose, true)}</div></section>}
       <section className="groupe"><h2>{t('Ce qui te sert', 'What you need')}</h2><ul className="liste">{sections.main.map(row)}</ul></section>
       {sections.kept.length > 0 && <details className="groupe"><summary>{t('Aussi dans ton dossier', 'Also in your file')} ({sections.kept.length})</summary><p className="petit gris" style={{ margin: '0 4px 12px' }}>{t('Peu de compagnies les demandent. Le site les joint seulement quand une offre les réclame.', 'Few airlines ask for these. The site only attaches them when a job requires them.')}</p><ul className="liste">{sections.kept.map(row)}</ul></details>}
+      <section className="groupe"><h2>{t('Tes propres fichiers', 'Your own files')}</h2><div className={`carte pad pile${over === 'perso' ? ' dessus' : ''}`} {...zone('perso', 'perso')}>
+        <div className="ligne" style={{ justifyContent: 'space-between' }}><p className="petit gris" style={{ flex: '1 1 260px' }}>{t('Tout ce que tu veux joindre à tes e-mails, sous le nom que tu choisis.', 'Anything you want to attach to your e-mails, under the name you choose.')}</p><label className="btn">{t('Ajouter', 'Add')}<span className="sr">{t.colon}{t('Tes propres fichiers', 'Your own files')}</span><input className="sr" type="file" multiple accept={ACCEPT} disabled={pending} onChange={e => { send(e.target.files, 'perso'); e.target.value = '' }} /></label></div>
+        {perso.length > 0 && <ul>{perso.map(d => <li className="fichier mien" key={d.id + d.label}><input className="nom" type="text" aria-label={t('Nom du fichier joint', 'Name of the attached file')} defaultValue={d.label || d.filename} maxLength={100} disabled={pending} onBlur={e => { const v = e.target.value.trim(); if (!v) e.target.value = d.label || d.filename; else if (v !== d.label) start(() => renameDoc(d.id, v)) }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /><a href={`/pieces/${d.id}`} target="_blank" style={{ flex: 'none' }}>{t('Voir', 'View')}</a><button className="lien rouge" disabled={pending} onClick={() => start(() => deleteDoc(d.id))} aria-label={`${t('Supprimer', 'Delete')} ${d.label || d.filename}`}>{t('Supprimer', 'Delete')}</button></li>)}</ul>}</div></section>
       <p className="petit gris" style={{ marginTop: 24, paddingLeft: 4 }}>{t('Une compagnie demande autre chose ? Son offre te le dit, et tu l’ajoutes là-bas.', 'An airline wants something else? Its job tells you, and you add it there.')} <Link href="/offres">{t('Voir les offres', 'See the jobs')}</Link></p>
     </div>
   )

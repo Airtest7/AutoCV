@@ -4,7 +4,7 @@ import { hoursOf } from './profile'
 import { RATINGS, type DocKind, type Metric, type Offer, type Profile } from './types'
 
 /** Ce que le candidat envoie : son texte, et seulement les pièces qu'il a cochées. */
-export type Mail = { subject: string; body: string; docs: DocKind[] }
+export type Mail = { subject: string; body: string; docs: DocKind[]; /** Fichiers personnels joints, par leur identifiant. */ files?: string[] }
 export type Lang = 'fr' | 'en'
 export const MAIL_BYTES = 15 * 1024 * 1024
 export const isEmail = (s: string) => /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[a-z]{2,}$/i.test(s) && s.length <= 200
@@ -20,13 +20,17 @@ export function mailFor(mails: Record<string, Mail>, offer: Offer, p: Profile): 
   if (own) return own
   const base = baseMail(mails, letterLang(offer)), values: Record<string, string> = { compagnie: offer.airline, prenom: p.firstName, nom: p.lastName }
   const fill = (s: string) => s.replace(/\{(\w+)\}/g, (all, k: string) => values[k] ?? all)
-  return { subject: fill(base.subject).replace(/\s+/g, ' ').trim(), body: fill(base.body).trim(), docs: [...new Set([...base.docs, ...offer.documents])] }
+  return { subject: fill(base.subject).replace(/\s+/g, ' ').trim(), body: fill(base.body).trim(), docs: [...new Set([...base.docs, ...offer.documents])], ...(base.files?.length && { files: base.files }) }
 }
 export function cleanMail(x: unknown, kinds: readonly string[]): Mail {
   const o = (x ?? {}) as Record<string, unknown>
   // Un retour à la ligne dans l'objet permettrait d'ajouter des en-têtes.
-  return { subject: String(o.subject ?? '').replace(/[\r\n]+/g, ' ').slice(0, 200), body: String(o.body ?? '').slice(0, 20000), docs: [...new Set(Array.isArray(o.docs) ? o.docs : [])].filter((d): d is DocKind => kinds.includes(d)) }
+  return { subject: String(o.subject ?? '').replace(/[\r\n]+/g, ' ').slice(0, 200), body: String(o.body ?? '').slice(0, 20000), docs: [...new Set(Array.isArray(o.docs) ? o.docs : [])].filter((d): d is DocKind => kinds.includes(d)), ...(Array.isArray(o.files) && o.files.length && { files: [...new Set(o.files.filter((x): x is string => typeof x === 'string'))].slice(0, 20) }) }
 }
+
+/** Fichiers joints un par un : ceux du candidat, et les doubles d'une même pièce, dont seule la plus récente part d'office. */
+export const extras = (docs: { id: string; offerId: string | null; kind: DocKind; filename: string; label?: string | null }[]) =>
+  docs.filter((d, i) => !d.offerId && d.kind !== 'lettre' && d.kind !== 'cv' && (d.kind === 'perso' || d.kind === 'autre' || docs.slice(i + 1).some(x => !x.offerId && x.kind === d.kind))).map(d => ({ id: d.id, name: d.label || d.filename, kind: d.kind }))
 
 const EN_METRIC: Partial<Record<Metric, string>> = { total: 'total', pic: 'PIC', me: 'multi-engine', se: 'single-engine', turbine: 'turbine', cs25: 'CS-25', ifr: 'IFR', night: 'night', multiCrew: 'multi-crew' }
 /** Lignes prêtes à insérer, tirées du profil. Une information absente ne donne pas de ligne. */

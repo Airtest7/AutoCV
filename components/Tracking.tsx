@@ -1,7 +1,7 @@
 'use client'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, useTransition, type FormEvent } from 'react'
-import { answer, settle, track, untrack } from '../app/actions'
+import { answer, markSent, redoDraft, settle, track, untrack } from '../app/actions'
 import type { SentMail } from '../lib/db'
 import { STAGES, type Application, type AppStatus, type Stage, type Track } from '../lib/types'
 import { useT } from './Lang'
@@ -12,7 +12,7 @@ import { Upload } from './Upload'
 export type View = Application & { mail: boolean; code: string; airline: string; title: string; url: string; sent: SentMail | null }
 /** Une ligne du suivi : partie par un agent (app) ou notée par le candidat. */
 export type Item = Track & { app: View | null }
-const STATE: Record<AppStatus, [string, string, string]> = { queued: ['gris', 'En file', 'Queued'], running: ['actif', 'Agent en cours', 'Agent working'], needs_you: ['attente', 'Ta réponse est attendue', 'Waiting for your answer'], submitted: ['ok', 'Envoyée', 'Sent'], failed: ['ko', 'Bloquée', 'Blocked'] }
+const STATE: Record<AppStatus, [string, string, string]> = { queued: ['gris', 'En file', 'Queued'], running: ['actif', 'Agent en cours', 'Agent working'], needs_you: ['attente', 'Ta réponse est attendue', 'Waiting for your answer'], drafted: ['attente', 'Dans tes brouillons', 'In your drafts'], submitted: ['ok', 'Envoyée', 'Sent'], failed: ['ko', 'Bloquée', 'Blocked'] }
 const TONE: Record<Stage, string> = { sent: 'gris', reply: 'actif', selection: 'actif', interview: 'actif', sim: 'actif', offer: 'ok', rejected: 'ko', closed: 'gris' }
 const isLive = (a: View) => a.asks[0]?.type === 'live'
 const DAY = 86400000, RELAUNCH = 21
@@ -38,6 +38,7 @@ function Row({ a, onOpen }: { a: View; onOpen: () => void }) {
             ? <div className="ligne"><button type="button" className="btn main" disabled={pending} onClick={() => run(() => settle(a.id, true))}>{t('Elle est bien arrivée', 'It arrived')}</button><button type="button" className="btn" disabled={pending} onClick={() => run(() => settle(a.id, false))}>{t('Rien reçu, renvoyer', 'Not received, send again')}</button></div>
             : <div><button className="btn main" disabled={pending || docs.some(d => !given.includes(d.kind))}>{t('Reprendre', 'Resume')}</button></div>}
         </form>)}
+      {a.status === 'drafted' && <div className="suite ligne"><button className="btn mini" disabled={pending} onClick={() => run(() => markSent([a.id]))}>{t('Je l’ai envoyé', 'I sent it')}<span className="sr">{t.colon}{a.airline}</span></button><button className="lien" disabled={pending} onClick={() => run(() => redoDraft(a.id))}>{t('À refaire', 'Redo it')}<span className="sr">{t.colon}{a.airline}</span></button></div>}
       {a.status === 'failed' && <div className="suite ligne"><span className="petit gris">{last && t(last.message)}</span><button className="btn" disabled={pending} onClick={() => run(() => answer(a.id, new FormData()))}>{t('Relancer', 'Try again')}</button></div>}
       {error && <p className="suite ko petit" role="alert">{t("Ça n'a pas marché. Réessaie.", 'It did not work. Try again.')}</p>}
     </li>
@@ -97,7 +98,17 @@ function Followed({ x, today, onOpen }: { x: Item; today: string; onOpen: () => 
   )
 }
 
-export function Tracking({ apps, items, today }: { apps: View[]; items: Item[]; today: string }) {
+/** Les e-mails tout prêts dans la boîte du candidat : il ne reste qu'à appuyer sur Envoyer. */
+function Drafts({ list, box, onOpen }: { list: View[]; box: { address: string; web: string | null } | null; onOpen: (id: string) => void }) {
+  const t = useT(), [pending, start] = useTransition(), [n, setN] = useState(10)
+  if (!list.length) return null
+  return <section className="groupe"><h2>{t('Prêts dans tes brouillons', 'Ready in your drafts')}<span className="gris"> {list.length}</span></h2>
+    <div className="carte pad ligne" style={{ justifyContent: 'space-between', marginBottom: 12 }}><p className="petit gris" style={{ flex: '1 1 280px' }}>{box ? t(`Ouvre les brouillons de ${box.address}, relis, puis appuie sur Envoyer. Ensuite, dis-le ici pour les suivre.`, `Open the drafts in ${box.address}, read them and press Send. Then tell us here to track them.`) : t('Ouvre tes brouillons, relis, puis appuie sur Envoyer. Ensuite, dis-le ici pour les suivre.', 'Open your drafts, read them and press Send. Then tell us here to track them.')}</p>
+      <div className="ligne">{box?.web && <a className="btn main" href={box.web} target="_blank" rel="noreferrer">{t('Ouvrir ma boîte', 'Open my mailbox')}</a>}{list.length > 1 && <button className="btn" disabled={pending} onClick={() => start(() => markSent(list.map(a => a.id)))}>{t('J’ai tout envoyé', 'I sent them all')}</button>}</div></div>
+    <ul className="liste">{list.slice(0, n).map(a => <Row key={a.id} a={a} onOpen={() => onOpen(a.id)} />)}</ul>{list.length > n && <div style={{ textAlign: 'center', marginTop: 12 }}><button className="btn" onClick={() => setN(x => x + 40)}>{t('Voir la suite', 'Show more')}</button></div>}</section>
+}
+
+export function Tracking({ apps, items, today, box }: { box: { address: string; web: string | null } | null; apps: View[]; items: Item[]; today: string }) {
   const t = useT(), router = useRouter(), [log, setLog] = useState<string | null>(null), [open, setOpen] = useState<string | null>(null), [live, setLive] = useState(false), [finished, setFinished] = useState<string[]>([]), [q, setQ] = useState('')
   const checks = apps.filter(a => isLive(a) && !finished.includes(a.id)), active = apps.some(a => a.status === 'queued' || a.status === 'running' || isLive(a)), shown = apps.find(a => a.id === log), now = checks[0], item = open === 'new' ? BLANK(today) : items.find(x => x.id === open)
   useEffect(() => { if (!active) return; const timer = setInterval(() => router.refresh(), 2000); return () => clearInterval(timer) }, [active, router])
@@ -113,6 +124,7 @@ export function Tracking({ apps, items, today }: { apps: View[]; items: Item[]; 
     <>
       {checks.length > 0 && <div className="carte pad ligne" style={{ justifyContent: 'space-between' }} role="status"><div style={{ flex: '1 1 280px' }}><b>{checks.length > 1 ? t(`${checks.length} vérifications à faire`, `${checks.length} checks to do`) : t('Une vérification à faire', 'One check to do')}</b><p className="petit gris">{checks.map(a => a.airline).join(', ')} {t(`${checks.length > 1 ? 'veulent' : 'veut'} s'assurer que tu n'es pas un robot. Quelques secondes suffisent.`, `${checks.length > 1 ? 'want' : 'wants'} to make sure you are not a robot. It takes a few seconds.`)}</p></div><button className="btn main" onClick={() => setLive(true)}>{checks.length > 1 ? t('Tout valider', 'Do them all') : t('Valider', 'Do it')}</button></div>}
       {group(t('À toi de jouer', 'Your turn'), apps.filter(a => (a.status === 'needs_you' && !isLive(a)) || a.status === 'failed'))}
+      <Drafts list={apps.filter(a => a.status === 'drafted')} box={box} onOpen={setLog} />
       {group(t('Les agents y travaillent', 'Agents at work'), apps.filter(a => a.status === 'running' || a.status === 'queued' || isLive(a)))}
       {items.length > 0 && <dl className="chiffres groupe">{([[t('Suivies', 'Tracked'), items.length], [t('Réponses', 'Replies'), items.length - count('sent', 'closed')], [t('En sélection', 'In selection'), count('selection', 'interview', 'sim')], [t('Offres reçues', 'Offers'), count('offer')]] as [string, number][]).map(([l, n]) => <div key={l}><dt>{l}</dt><dd>{n}</dd></div>)}</dl>}
       <div className="ligne recherche" style={{ marginTop: 20, justifyContent: 'space-between' }}>{items.length > 5 && <label className="champ" style={{ flex: '1 1 220px' }}><span className="sr">{t('Rechercher', 'Search')}</span><input type="search" placeholder={t('Compagnie ou poste', 'Operator or position')} value={q} onChange={e => setQ(e.target.value)} /></label>}<button className="btn" onClick={() => setOpen('new')}>{t('Ajouter une candidature', 'Add an application')}</button></div>

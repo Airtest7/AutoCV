@@ -15,7 +15,7 @@ export const fr = translator('fr')
 
 /** Messages enregistrés en français avec une partie variable. */
 const PHRASES: [RegExp, string][] = [
-  [/^E-mail prêt pour (.+), (\d+) pièces? jointes?$/, 'E-mail ready for $1, attachments: $2'], [/^E-mail envoyé depuis (.+)$/, 'E-mail sent from $1'],
+  [/^E-mail prêt pour (.+), (\d+) pièces? jointes?$/, 'E-mail ready for $1, attachments: $2'], [/^Brouillon déposé dans (.+)$/, 'Draft placed in $1'], [/^E-mail envoyé depuis (.+)$/, 'E-mail sent from $1'],
   [/^Candidature confirmée, référence (.+)$/, 'Application confirmed, reference $1'], [/^Pièces déposées : (.+)$/, 'Documents uploaded: $1'], [/^(\d+) champs remplis$/, 'Fields filled: $1'],
   [/^Le site a refusé l'envoi : (.+)$/, 'The site refused the application: $1'], [/^Le site bloque cette étape : (.+)$/, 'The site blocks this step: $1'], [/^Le site refuse : (.+)$/, 'The site refuses: $1'], [/^Ce nombre ne figure pas dans ton dossier : (.+)\. Vérifie avant de valider\.$/, 'This number is not in your file: $1. Check before accepting.'], [/^Ces nombres ne figurent pas dans ton dossier : (.+)\. Vérifie avant de valider\.$/, 'These numbers are not in your file: $1. Check before accepting.'],
   [/^La boîte a refusé l'e-mail d'essai(.*)\.$/, 'The mailbox refused the trial e-mail$1.'],

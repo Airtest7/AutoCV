@@ -3,10 +3,12 @@ import { evaluate } from './eligibility'
 import type { Criterion, DocKind, Offer, Profile } from './types'
 
 /** n : nombre d'offres à ta portée qui s'en servent. */
+/** « perso » et « autre » ne sont pas des pièces qu'une compagnie réclame. */
+type Known = Exclude<DocKind, 'autre' | 'perso'>
 export type Slot = { kind: DocKind; hint: string; n: number }
 export type Sections = { main: Slot[]; kept: Slot[] }
 
-export const HINT: Record<Exclude<DocKind, 'autre'>, string> = {
+export const HINT: Record<Known, string> = {
   cv: 'Le même CV sert partout, et tu peux en mettre un autre pour une offre.', lettre: 'Ton fichier part tel quel. Une lettre en français et une en anglais, si tu peux.', licence: 'Toutes les pages, avec les qualifications.',
   medical: 'Recto et verso.', carnet: 'La première page et les deux dernières.', passeport: 'La page avec ta photo.', atpl: 'Le relevé de toutes les épreuves, rattrapages compris.', mcc: 'MCC ou APS MCC.', uprt: 'Le certificat UPRT avancé.',
   ecole: 'Signé par le responsable de formation, en anglais.', anglais: 'Mention FCL.055, TOEIC, TOEFL ou IELTS.', diplome: 'Ton diplôme le plus élevé.', heures: 'Signée par ton employeur ou ton école.', qualification: 'La page de ta licence ou le certificat de l’examinateur.',
@@ -28,7 +30,7 @@ const BASE: DocKind[] = ['cv', 'lettre', 'licence', 'medical', 'carnet'], COMMON
 /** La liste générale reste courte : un rapport d'école ou un casier, demandé par une ou deux compagnies, n'apparaît que sur leur offre. */
 export function checklist(p: Profile, offers: Offer[], docs: Doc[]): Sections {
   const open = offers.filter(o => o.status !== 'fermee' && evaluate(o, p).state !== 'ineligible')
-  const slots = (Object.keys(HINT) as Exclude<DocKind, 'autre'>[]).map(kind => ({ kind, hint: HINT[kind], n: open.filter(o => uses(o, kind)).length }))
+  const slots = (Object.keys(HINT) as Known[]).map(kind => ({ kind, hint: HINT[kind], n: open.filter(o => uses(o, kind)).length }))
   const shown = (s: Slot) => BASE.includes(s.kind) || (COMMON.includes(s.kind) && s.n >= MANY && !lacks(s.kind, p))
   return { main: slots.filter(shown), kept: slots.filter(s => !shown(s) && docs.some(d => d.kind === s.kind)) }
 }

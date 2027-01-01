@@ -7,11 +7,12 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, type Browser } from 'playwright-core'
 import { createMailbox } from '../testsite/mailbox'
+import { createImap } from '../testsite/imap'
 import { createTestSite } from '../testsite/server'
 import { pilot } from './fixture'
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-'))
-const { db, addContact, addDoc, claimRead, getProfile, getReads, getSent, offerFor, removeContact, requestRead, saveMail, claimJob, dropMailbox, getMailbox, saveMailbox, setMailboxLive, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
+const { db, draftsSent, dropDraft, getMails, removeDoc, setDocLabel, addContact, addDoc, claimRead, getProfile, getReads, getSent, offerFor, removeContact, requestRead, saveMail, claimJob, dropMailbox, getMailbox, saveMailbox, setMailboxLive, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
 const { readPiece } = await import('../agent/read')
 const { processJob } = await import('../agent/process')
 const { runApplication } = await import('../agent/run')
@@ -131,23 +132,40 @@ test('envoi réel : depuis la boîte du candidat, et seulement s’il l’a acti
     onAuth: (a, _, done) => (a.username === 'moi@boite.example' && a.password === 'secret-app' ? done(null, { user: 'u' }) : done(new Error('non'))),
     onData(stream, s, done) { let raw = ''; stream.on('data', c => { raw += c }); stream.on('end', () => { got.push({ from: s.envelope.mailFrom ? s.envelope.mailFrom.address : '', to: s.envelope.rcptTo.map(r => r.address), raw }); done() }) } })
   await new Promise<void>(r => smtp.listen(0, '127.0.0.1', r)); process.env.MAIL_GAP_MS = '1'
-  const own = { address: 'moi@boite.example', host: '127.0.0.1', port: (smtp.server.address() as AddressInfo).port, login: 'moi@boite.example', password: 'secret-app' }, tested = box.received.length
+  const own = { address: 'moi@boite.example', host: '127.0.0.1', port: (smtp.server.address() as AddressInfo).port, login: 'moi@boite.example', password: 'secret-app', imap: '127.0.0.1' }, tested = box.received.length
   const id = addContact('u', { name: 'Réel', code: '', country: 'FR', email: 'vol@reel.example' }); saveMail('u', id, { subject: 's', body: 'b', docs: [] })
   // Un essai reste un essai, même si les envois réels sont activés avant que l'agent ne le traite.
   createApplication('u', id); saveMailbox('u', own); assert.equal(getMailbox('u')!.live, false); setMailboxLive('u', true); await work()
   assert.equal(get(id).status, 'submitted'); assert.equal(got.length, 0); assert.equal(box.received.length, tested + 1)
   // Un envoi réel dont la boîte est coupée s'arrête, sans partir en test.
-  createApplication('u', id, true); setMailboxLive('u', false); await work()
+  createApplication('u', id, 'send'); setMailboxLive('u', false); await work()
   assert.equal(get(id).status, 'needs_you'); assert.ok(get(id).real); assert.equal(got.length, 0); assert.equal(box.received.length, tested + 1)
   setMailboxLive('u', true); assert.ok(requeue('u', get(id).id)); await work()
   assert.equal(get(id).status, 'submitted', JSON.stringify(get(id))); assert.equal(got.length, 1); assert.equal(got[0].from, 'moi@boite.example'); assert.deepEqual(got[0].to, ['vol@reel.example']); assert.doesNotMatch(got[0].raw, /Reply-To/)
-  createApplication('u', id, true); await work(); assert.equal(got.length, 1)
+  createApplication('u', id, 'send'); await work(); assert.equal(got.length, 1)
   // Mot de passe refusé : les envois réels se coupent, pour ne pas insister.
   const other = addContact('u', { name: 'B', code: '', country: '', email: 'c@reel.example' }); saveMail('u', other, { subject: 's', body: 'b', docs: [] })
-  saveMailbox('u', { ...own, password: 'faux' }); setMailboxLive('u', true); createApplication('u', other, true); await work()
+  saveMailbox('u', { ...own, password: 'faux' }); setMailboxLive('u', true); createApplication('u', other, 'send'); await work()
   assert.equal(get(other).status, 'needs_you'); assert.equal(get(other).uncertain, false); assert.equal(getMailbox('u')!.live, false); assert.equal(got.length, 1)
   assert.ok(!Buffer.from((db().prepare('SELECT secret FROM mailboxes').get() as { secret: Uint8Array }).secret).includes('faux'))
   dropMailbox('u'); assert.equal(getMailbox('u'), null); await new Promise<void>(r => smtp.close(() => r()))
+})
+test('brouillon : déposé dans la boîte du candidat, avec ses fichiers nommés comme il veut', async t => {
+  const imap = createImap('moi@boite.example', 'secret-app'); t.after(() => { imap.close() }); const tested = box.received.length; await new Promise<void>(r => imap.server.listen(0, '127.0.0.1', r)); process.env.TESTIMAP_PORT = String((imap.server.address() as AddressInfo).port)
+  const own = { address: 'moi@boite.example', host: '127.0.0.1', port: 1, login: 'moi@boite.example', password: 'secret-app', imap: '127.0.0.1' }
+  const { checkDrafts, imapProblem } = await import('../lib/drafts')
+  assert.equal(await checkDrafts({ ...own, live: false }), 'Brouillons'); assert.match(await checkDrafts({ ...own, password: 'faux', live: false }).then(() => '', imapProblem), /refusé l'adresse ou le mot de passe/)
+  const file = addDoc('u', { kind: 'perso', filename: 'scan0042.pdf', mime: 'application/pdf', label: 'scan0042' }, Buffer.from('%PDF-1.4 à moi')); setDocLabel('u', file, 'Lettre de mon chef pilote'); setDocLabel('intrus', file, 'non')
+  const id = addContact('u', { name: 'Brouillon Air', code: '', country: 'FR', email: 'jobs@brouillon.example' }); saveMail('u', id, { subject: 'Candidature été', body: 'Bonjour,\nVoici.', docs: ['licence'], files: [file] })
+  addDoc('u', { kind: 'licence', filename: 'licence.pdf', mime: 'application/pdf' }, Buffer.from('%PDF-1.4 licence')); saveMailbox('u', own); createApplication('u', id, 'draft'); await work()
+  const a = get(id); assert.equal(a.status, 'drafted', JSON.stringify(a)); assert.equal(imap.drafts.length, 1); assert.equal(box.received.length, tested)
+  const d = imap.drafts[0]; assert.equal(d.folder, 'Brouillons'); assert.match(d.flags, /\\Draft/); assert.match(d.raw, /^To: jobs@brouillon\.example/m); assert.match(d.raw, /From: .*<moi@boite\.example>/); assert.match(d.raw, /filename="?Lettre de mon chef pilote\.pdf/); assert.match(d.raw, /filename=licence\.pdf/)
+  // Le site ne lit rien dans la boîte : il s'identifie, cherche le dossier et y dépose l'e-mail.
+  assert.deepEqual(imap.commands.filter(c => ['SELECT', 'EXAMINE', 'FETCH', 'SEARCH', 'STATUS', 'UID'].includes(c)), [])
+  draftsSent('intrus', [a.id]); assert.equal(get(id).status, 'drafted'); draftsSent('u', [a.id]); assert.equal(get(id).status, 'submitted'); assert.ok(get(id).real); dropDraft('u', a.id); assert.ok(get(id))
+  // Un fichier supprimé quitte les e-mails où il était coché.
+  removeDoc('u', file); assert.deepEqual(getMails('u')[id].files, [])
+  dropMailbox('u')
 })
 test('une photo de carnet est lue et remplit les cases vides', async () => {
   const { createCanvas } = await import('@napi-rs/canvas'), c = createCanvas(1200, 500), x = c.getContext('2d')

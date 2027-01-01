@@ -2,7 +2,7 @@ import { resolve4 } from 'node:dns/promises'
 import { guesses, isHome, isService, mergeCompanies, type Company } from '../lib/contacts'
 import { directory, listSources, noteSource, saveCompanies } from '../lib/db'
 import { pdfRead } from '../lib/extract'
-import { brand, caa, cato, dgac, faa, sheet, tco, WIKIDATA, wikidata, type Listed } from '../lib/lists'
+import { brand, caa, cato, dgac, faa, sheet, WIKIDATA, wikidata, type Listed } from '../lib/lists'
 import { links } from '../lib/ats'
 import { file, get, within } from './web'
 
@@ -16,9 +16,11 @@ const LISTS: [string, () => Promise<Listed[]>][] = [
     const page = await get('https://www.caa.co.uk/data-and-analysis/approved-persons-and-organisations/approved-organisations/holders-of-air-operator-certificates/')
     const url = links(page.body, page.url).find(l => /aoc-holders-list[^/]*\.pdf/i.test(l.url))?.url; if (!url) throw new Error('liste introuvable'); return caa(await pdf(url))
   }],
-  ['EASA, pays tiers', async () => tco(await pdf('https://www.easa.europa.eu/download/tco-lists/TCO%20Status%20Report.pdf'))],
   ['Canada', async () => cato(await pdf('https://www.transportation.gov/sites/dot.gov/files/2026-12/Canadian%20Air%20Taxi%20as%20of%2012-18-2026.pdf'))],
-  ['DGAC', async () => dgac(await pdf('https://www.ecologie.gouv.fr/sites/default/files/documents/Liste%20des%20exploitants%20Avions%20ayant%20un%20certificat%20de%20transporteur%20a%C3%A9rien%20valide%20-%20version%2013%20janvier%202026.pdf'))],
+  ['DGAC', async () => {
+    const all: Listed[] = []; for (const name of ['Liste_compagnies_aeriennes_francaises_autorisees', 'liste_exploitants_CTA_avions']) all.push(...await pdf(`https://www.ecologie.gouv.fr/sites/default/files/documents/${name}.pdf`).then(dgac, () => []))
+    return all
+  }],
 ]
 
 /** Essaie les adresses les plus probables, et n'en retient une que si la page est bien celle de la compagnie. */
@@ -37,7 +39,8 @@ export async function refreshDirectory(log: (s: string) => void = () => {}) {
   await Promise.all(LISTS.map(async ([name, read]) => {
     const key = `annuaire:${name}`; if (!due(seen.get(key))) return
     try {
-      const list = (await within(120_000, read())).filter(c => c.name.length > 1 && c.name.length < 80), before = directory(), known = new Set(before.map(c => JSON.stringify(c)))
+      const list = (await within(120_000, read())).filter(c => c.name.length > 1 && c.name.length < 80); if (!list.length) throw new Error('liste vide ou illisible')
+      const before = directory(), known = new Set(before.map(c => JSON.stringify(c)))
       const fresh = mergeCompanies(before, list.map(c => ({ code: '', ...c, name: c.name === c.name.toUpperCase() ? brand(c.name) : c.name, email: c.email && isService(c.email) ? c.email.toLowerCase() : undefined, ...(c.email && { ask: 2 as const }) }))).filter(c => !known.has(JSON.stringify(c)))
       saveCompanies(fresh); noteSource(key, name, list.length, null); log(`${name} : ${list.length} compagnies, ${fresh.length} nouvelles ou complétées`)
     } catch (e) { noteSource(key, name, 0, (e as Error).message.slice(0, 120)); log(`${name} : ${(e as Error).message}`) }

@@ -10,8 +10,9 @@ import { countryName } from './geo'
 import type { Mail } from './mail'
 import { offerById } from './offers'
 import type { Proposal } from './tailor'
+import { providerOf, SERVERS } from './providers'
 import { normalizeProfile } from './profile'
-import { type Application, type AppStatus, type Ask, type DocKind, type Offer, type Profile, type Track } from './types'
+import { type Application, type AppStatus, type Ask, type DocKind, type Offer, type Profile, type MailMode, type Track } from './types'
 
 let handle: DatabaseSync | undefined
 export function db() {
@@ -44,7 +45,7 @@ export function db() {
   `)
   // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
   // « lang » dit à qui va une lettre déposée en fichier : compagnies françaises, autres, ou les deux si on ne sait pas.
-  for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT']) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
+  for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT', "documents ADD COLUMN label TEXT", "mailboxes ADD COLUMN imap TEXT NOT NULL DEFAULT ''"]) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
   return handle
 }
 const now = () => new Date().toISOString()
@@ -140,13 +141,13 @@ export function saveMail(userId: string, offerId: string, mail: Mail | null) {
 }
 
 // Boîte du candidat. Le mot de passe est chiffré et ne quitte le serveur que vers cette boîte.
-export type Mailbox = { address: string; host: string; port: number; login: string; password: string; live: boolean }
+export type Mailbox = { address: string; host: string; port: number; login: string; password: string; /** Serveur où ranger les brouillons. */ imap: string; /** Envoi direct par le site. Sinon, chaque e-mail attend dans les brouillons. */ live: boolean }
 export function getMailbox(userId: string): Mailbox | null {
   const r = db().prepare('SELECT * FROM mailboxes WHERE user_id = ?').get(userId) as Row | undefined
-  return r ? { address: r.address, host: r.host, port: r.port, login: r.login, password: decrypt(Buffer.from(r.secret)).toString(), live: !!r.live } : null
+  return r ? { address: r.address, host: r.host, port: r.port, login: r.login, password: decrypt(Buffer.from(r.secret)).toString(), imap: r.imap || SERVERS[providerOf(r.address) ?? 'autre']?.imap || r.host.replace(/^smtp\./, 'imap.'), live: !!r.live } : null
 }
-/** Une boîte nouvellement reliée n'envoie rien de réel tant que le candidat ne l'active pas. */
-export const saveMailbox = (userId: string, b: Omit<Mailbox, 'live'>) => { db().prepare('INSERT OR REPLACE INTO mailboxes VALUES (?,?,?,?,?,?,0)').run(userId, b.address, b.host, b.port, b.login, encrypt(Buffer.from(b.password))) }
+/** Une boîte nouvellement reliée n'envoie rien : elle reçoit des brouillons, tant que le candidat n'active pas l'envoi direct. */
+export const saveMailbox = (userId: string, b: Omit<Mailbox, 'live'>) => { db().prepare('INSERT OR REPLACE INTO mailboxes (user_id, address, host, port, login, secret, live, imap) VALUES (?,?,?,?,?,?,0,?)').run(userId, b.address, b.host, b.port, b.login, encrypt(Buffer.from(b.password)), b.imap) }
 export const setMailboxLive = (userId: string, live: boolean) => { db().prepare('UPDATE mailboxes SET live = ? WHERE user_id = ?').run(live ? 1 : 0, userId) }
 export const dropMailbox = (userId: string) => { db().prepare('DELETE FROM mailboxes WHERE user_id = ?').run(userId) }
 
@@ -156,15 +157,15 @@ export const getSent = (userId: string): Record<string, SentMail> =>
   Object.fromEntries((db().prepare('SELECT s.* FROM sent s JOIN applications a ON a.id = s.application_id WHERE a.user_id = ?').all(userId) as Row[]).map(r => [r.application_id, JSON.parse(decrypt(Buffer.from(r.body)).toString())]))
 
 // Pièces : les fichiers sont chiffrés sur le disque.
-export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null }
-const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null })
+export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null; /** Nom donné par le candidat à un fichier personnel. */ label?: string | null }
+const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null, label: r.label ?? null })
 const pieceFile = (id: string) => join(dataDir(), 'pieces', id)
 
 export const listDocs = (userId: string) => (db().prepare('SELECT * FROM documents WHERE user_id = ? ORDER BY created_at, rowid').all(userId) as Row[]).map(toDoc)
-export function addDoc(userId: string, d: { kind: DocKind; filename: string; mime: string; offerId?: string | null; lang?: 'fr' | 'en' | null }, data: Buffer) {
+export function addDoc(userId: string, d: { kind: DocKind; filename: string; mime: string; offerId?: string | null; lang?: 'fr' | 'en' | null; label?: string | null }, data: Buffer) {
   const id = randomUUID()
   writeFileSync(pieceFile(id), encrypt(data), { mode: 0o600 })
-  db().prepare('INSERT INTO documents (id, user_id, offer_id, kind, filename, mime, size, created_at, lang) VALUES (?,?,?,?,?,?,?,?,?)').run(id, userId, d.offerId ?? null, d.kind, d.filename, d.mime, data.length, now(), d.lang ?? null)
+  db().prepare('INSERT INTO documents (id, user_id, offer_id, kind, filename, mime, size, created_at, lang, label) VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, userId, d.offerId ?? null, d.kind, d.filename, d.mime, data.length, now(), d.lang ?? null, d.label ?? null)
   return id
 }
 export function readDoc(userId: string, id: string) {
@@ -172,8 +173,13 @@ export function readDoc(userId: string, id: string) {
   return row ? { doc: toDoc(row), data: decrypt(readFileSync(pieceFile(id))) } : null
 }
 export function removeDoc(userId: string, id: string) {
-  if (db().prepare('DELETE FROM documents WHERE id = ? AND user_id = ?').run(id, userId).changes) rmSync(pieceFile(id), { force: true })
+  if (!db().prepare('DELETE FROM documents WHERE id = ? AND user_id = ?').run(id, userId).changes) return
+  rmSync(pieceFile(id), { force: true })
+  // Un fichier supprimé ne reste pas coché dans les e-mails.
+  for (const [offer, m] of Object.entries(getMails(userId))) if (m.files?.includes(id)) saveMail(userId, offer, { ...m, files: m.files.filter(f => f !== id) })
 }
+/** Nom d'un fichier personnel, repris comme nom de la pièce jointe. */
+export const setDocLabel = (userId: string, id: string, label: string) => { db().prepare("UPDATE documents SET label = ? WHERE id = ? AND user_id = ? AND kind = 'perso'").run(label, id, userId) }
 export const setDocKind = (userId: string, id: string, kind: DocKind) => { db().prepare('UPDATE documents SET kind = ? WHERE id = ? AND user_id = ?').run(kind, id, userId) }
 /** La version propre à l'offre passe avant celle du dossier ; à défaut, la plus récente. */
 export const pickDoc = (docs: Doc[], kind: DocKind, offerId: string) =>
@@ -233,15 +239,16 @@ export const closeLive = (id: string) => { db().prepare('DELETE FROM live_inputs
 export function listApplications(userId: string): Application[] {
   const events = db().prepare('SELECT at, message FROM events WHERE application_id = ? ORDER BY id')
   return (db().prepare('SELECT * FROM applications WHERE user_id = ? ORDER BY created_at DESC, rowid DESC').all(userId) as Row[]).map(r => ({
-    id: r.id, offerId: r.offer_id, status: r.status, asks: JSON.parse(r.asks), reference: r.reference, real: !!r.real, uncertain: r.status === 'needs_you' && !!r.submit_started,
+    id: r.id, offerId: r.offer_id, status: r.status, asks: JSON.parse(r.asks), reference: r.reference, real: !!r.real, mode: MODES[r.real], uncertain: r.status === 'needs_you' && !!r.submit_started,
     createdAt: r.created_at, updatedAt: r.updated_at, events: (events.all(r.id) as Row[]).map(e => ({ at: e.at, message: e.message })),
   }))
 }
-export function createApplication(userId: string, offerId: string, real = false) {
+const MODES: MailMode[] = ['test', 'send', 'draft']
+export function createApplication(userId: string, offerId: string, mode: MailMode = 'test') {
   const id = randomUUID(), t = now()
   // Un essai terminé laisse la place à l'envoi réel.
-  if (real) db().prepare("DELETE FROM applications WHERE user_id = ? AND offer_id = ? AND real = 0 AND status NOT IN ('queued','running')").run(userId, offerId)
-  const res = db().prepare("INSERT INTO applications (id, user_id, offer_id, status, mandate_at, created_at, updated_at, real) VALUES (?,?,?,'queued',?,?,?,?) ON CONFLICT DO NOTHING").run(id, userId, offerId, t, t, t, real ? 1 : 0)
+  if (mode !== 'test') db().prepare("DELETE FROM applications WHERE user_id = ? AND offer_id = ? AND real = 0 AND status NOT IN ('queued','running')").run(userId, offerId)
+  const res = db().prepare("INSERT INTO applications (id, user_id, offer_id, status, mandate_at, created_at, updated_at, real) VALUES (?,?,?,'queued',?,?,?,?) ON CONFLICT DO NOTHING").run(id, userId, offerId, t, t, t, MODES.indexOf(mode))
   if (res.changes) logEvent(id, 'Candidature confiée à un agent')
 }
 export const logEvent = (id: string, message: string) => { db().prepare('INSERT INTO events (application_id, at, message) VALUES (?,?,?)').run(id, now(), message) }
@@ -266,10 +273,17 @@ export function settleSubmission(userId: string, id: string, arrived: boolean) {
   if (r.changes) logEvent(id, arrived ? 'Envoi confirmé par toi' : 'Envoi à refaire, à ta demande')
 }
 
-export type Job = { id: string; userId: string; offerId: string; real: boolean }
+/** Le candidat a envoyé lui-même ces brouillons depuis sa messagerie. */
+export function draftsSent(userId: string, ids: string[]) {
+  for (const id of ids) if (db().prepare("UPDATE applications SET status = 'submitted', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'drafted'").run(now(), id, userId).changes) logEvent(id, 'Envoyé par toi depuis ta boîte')
+}
+/** Brouillon jeté : l'offre redevient disponible. */
+export const dropDraft = (userId: string, id: string) => { db().prepare("DELETE FROM applications WHERE id = ? AND user_id = ? AND status = 'drafted'").run(id, userId) }
+
+export type Job = { id: string; userId: string; offerId: string; mode: MailMode }
 export function claimJob(): Job | null {
   const r = db().prepare("UPDATE applications SET status = 'running', updated_at = ? WHERE id = (SELECT id FROM applications WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1) AND status = 'queued' RETURNING id, user_id, offer_id, real").get(now()) as Row | undefined
-  return r ? { id: r.id, userId: r.user_id, offerId: r.offer_id, real: !!r.real } : null
+  return r ? { id: r.id, userId: r.user_id, offerId: r.offer_id, mode: MODES[r.real] } : null
 }
 /** Après un arrêt brutal : on reprend ce qui n'était pas parti, on signale ce qui l'était peut-être. */
 export function recoverJobs() {

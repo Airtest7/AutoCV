@@ -7,14 +7,14 @@ export type Company = { name: string; code: string; country: string; site?: stri
 
 const low = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 export const keyOfName = (s: string) => low(s).replace(/\b(?:airlines?|airways|air lines|aviation|llc|inc|ltd|limited|group|the)\b/g, '').replace(/[^a-z0-9]/g, '') || low(s).replace(/[^a-z0-9]/g, '')
-export const companyKey = (c: { name: string; country: string }) => `${keyOfName(c.name)}|${c.country}`
+export const companyKey = (c: { name: string; country: string }) => `${keyOfName(c.name)}|${c.country ?? ''}`
 const TWO = /^(?:co|com|org|net|gov|ac|edu|or|ne|go)$/
 /** Domaine propre à la compagnie : « careers.exemple.co.uk » donne « exemple.co.uk ». */
 export function rootOf(host: string) { const p = host.toLowerCase().replace(/^www\./, '').split('.'); return p.slice(p.length > 2 && TWO.test(p.at(-2)!) && p.at(-1)!.length === 2 ? -3 : -2).join('.') }
 
 // Seules les adresses de service comptent. Une adresse au nom d'une personne n'est jamais relevée.
 const HIRING = /^(?:(?:pilots?|flight-?crew|crew|cockpit|aircrew|first-?officers?|captains?|cadets?|fo)(?:[._-]?(?:jobs?|hiring|recruit\w*|careers?|applications?|apply|selection|cv|resumes?|employment))?|(?:our|my|all|flight|crew|pilot|aviation|air|talent|staff|job|work)?[._-]?(?:jobs?|careers?|career|recruit|recruiting|recruiter|recruitment|recruitments|recrutement|recrutements|hiring|employment|apply|applications?|applicants?|candidature?s?|candidatos?|vacanc(?:y|ies)|resumes?|cvs?|curriculum|curriculos?|hr|hrd|rh|rrhh|humanresources?|human[._-]resources?|ressources[._-]?humaines|recursos[._-]?humanos|people|talent|personnel|personal|personale|personalabteilung|bewerbung(?:en)?|karriere|stellen|emplois?|empleos?|trabajo|seleccion|selezion[ei]|lavoro|lavoraconnoi|risorseumane|vagas|rekrutacja|praca|rekrytering|rekrytointi|jobb|ansok|kariera|kariyer|ik|insankaynaklari|werk|vacatures?|joinus|join|workwithus)(?:[._-]?(?:jobs?|team|dept|department|office|flight|crew|pilots?|ops|[a-z]{2}))?)$/
-const GENERAL = /^(?:info|infos|information|contact|contacts|contactus|contacto|contato|contatti|kontakt|office|hello|hi|mail|email|admin|administration|bureau|secretariat|secretary|reception|enquiries|enquiry|inquiries|inquiry|general|ops|operations|flight-?ops|flightops|flight[._-]?operations|dispatch|occ|aviation|charter|chiefpilot|chief[._-]pilot|dov|fly|flights?)$/
+const GENERAL = /^(?:info|infos|information|contact|contacts|contactus|contacto|contato|contatti|kontakt|office|hello|hi|mail|email|admin|administration|bureau|secretariat|secretary|reception|enquiries|enquiry|inquiries|inquiry|general|ops|operations|flight-?ops|flightops|flight[._-]?operations|dispatch|occ|aviation|chiefpilot|chief[._-]pilot|dov|fly|flights?)$/
 const SAFE_HOST = /^(?:gmail|outlook|hotmail|yahoo|icloud|aol|live|msn|comcast|protonmail|gmx|web|orange|wanadoo|free|btconnect|btinternet)\.(?:com|net|fr|de|me|co\.uk)$/
 const TOOL = /(?:example|domain|email|yourdomain|sentry|wixpress|godaddy|squarespace|wordpress|mysite|company)\.(?:com|io|net|org)$|\.(?:png|jpe?g|gif|svg|webp|css|js)$/
 const MAIL = /[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9-]+\.)+[a-z]{2,10}/gi
@@ -82,8 +82,8 @@ export function mergeCompanies(base: Company[], added: Company[]): Company[] {
   const index = (c: Company) => { for (const k of keys(c)) if (!by.has(k)) by.set(k, c) }; out.forEach(index)
   for (const a of added) {
     const old = keys(a).map(k => by.get(k)).find(Boolean) ?? (a.country ? undefined : by.get(`${keyOfName(a.name)}|`))
-    if (!old) { const c = { ...a }; out.push(c); index(c); continue }
-    old.site ??= a.site; old.url ||= a.url; old.code ||= a.code; if (!old.email && a.email) { old.email = a.email; old.ask = a.ask } index(old)
+    if (!old) { const c = { ...a, country: a.country ?? '', code: a.code ?? '' }; out.push(c); index(c); continue }
+    old.site ??= a.site; old.url ||= a.url; old.code ||= a.code; if (!old.email && a.email) { old.email = a.email; old.ask = a.ask } if (a.tried) old.tried = a.tried; index(old)
   }
   return out
 }

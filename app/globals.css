@@ -176,3 +176,6 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 .action > span { flex: 1; padding-left: 4px; }
 @media (max-width: 700px) { .rang.offre:has(.ouvre) { grid-template-columns: auto minmax(0, 1fr) auto; } .rang.offre:has(> input) { grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 4px 10px; } .action { flex-direction: row; align-items: center; padding: 10px 10px 10px 16px; } .action .btn.grand { min-height: 46px; } .rang .tuile { width: 40px; height: 40px; font-size: .75rem; } }
 .lecture { padding-block: 16px !important; } .lecture > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 600; } .lecture:not([open]) { gap: 0; }
+
+.mien .nom { flex: 1; min-width: 0; max-width: none; min-height: 40px; border: 1px solid transparent; border-radius: 10px; background: none; padding: 0 8px; margin-left: -9px; text-align: left; text-overflow: ellipsis; } .mien .nom:hover { background: var(--champ); } .mien .nom:focus { background: var(--carte); border-color: var(--bleu-plein); }
+.mien > a { flex: none; } .liste > li > .reglage { width: 100%; } .liste > li + li > .reglage::before { content: ''; position: absolute; top: 0; right: 0; left: 20px; height: 1px; background: var(--trait); }

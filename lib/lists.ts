@@ -1,5 +1,4 @@
 import { inflateRawSync } from 'node:zlib'
-import { countryOf } from './posting'
 
 /** Un opérateur tel qu'une liste officielle le donne. */
 export type Listed = { name: string; country: string; code?: string; site?: string; email?: string }
@@ -13,6 +12,7 @@ export function brand(raw: string): string {
   if (other) s = other[1].replace(/\)\s*$/, '')
   s = s.split(/\s\/\s/)[0].replace(/\((?:f\/?k\/?a|formerly|ex)\b[^)]*\)?.*$/i, '').replace(/\([^)]*\)?\s*$/, '').replace(/^["“]|["”]$/g, '')
   for (let old = ''; old !== s;) { old = s; s = s.replace(LEGAL, ' ').replace(/[\s,.&-]+$/, '').replace(/\s+/g, ' ').trim() }
+  if (!s.includes('(')) s = s.replace(/\)+$/, '').trim()
   // Tout en capitales : on revient à une écriture normale, sauf pour les sigles.
   if (!/[a-z]/.test(s)) s = s.split(' ').map((w, i) => (w.length <= 3 && (!/[AEIOUY]/.test(w) || /^(?:USA|UK|EU|ABX|AIS|ASI|IFL|AVA)$/.test(w)) ? w : /\d/.test(w) ? w : i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w.toLowerCase().replace(/(^|[-'’./(])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/['’]S\b/, '’s'))).join(' ')
   return s || raw.trim()
@@ -44,42 +44,34 @@ export function sheet(file: Buffer): string[][] {
 }
 /** FAA, Part 135 : une ligne par avion. Ceux qui ne volent qu'en hélicoptère sont laissés de côté quand la liste le dit. */
 export function faa(rows: string[][]): Listed[] {
-  const head = rows.findIndex(r => r.some(c => /operator|certificate holder|air carrier|company/i.test(c)) && r.filter(Boolean).length > 1); if (head < 0) return []
+  const head = rows.findIndex(r => r.some(c => /operator|certificate holder|air carrier|company|^name$/i.test(c)) && r.filter(Boolean).length > 1); if (head < 0) return []
   const col = (...r: RegExp[]) => { for (const x of r) { const i = rows[head].findIndex(c => x.test(c)); if (i >= 0) return i } return -1 }
-  const name = col(/(?:operator|holder|carrier|company).*name/i, /^(?:operator|certificate holder|air carrier|company)/i, /operator|holder|name/i), dba = col(/dba|doing business/i), model = col(/make.*model|aircraft.*(?:model|type)|model/i), planes = new Map<string, string[]>()
+  const name = col(/(?:operator|holder|carrier|company).*name/i, /^(?:operator|certificate holder|air carrier|company)/i, /operator|holder|name/i), dba = col(/dba|doing business/i), model = col(/make.*model|aircraft.*(?:model|type|m\/m)|model|^aircraft/i), planes = new Map<string, string[]>()
   for (const r of rows.slice(head + 1)) { const n = (dba >= 0 && r[dba]?.length > 2 && !/^n\/?a$/i.test(r[dba]) ? r[dba] : r[name]) ?? ''; if (n.length > 2) planes.set(n, [...(planes.get(n) ?? []), model >= 0 ? r[model] ?? '' : '']) }
   const rotor = /^(?:BHT|EC[- ]?1|EC\d{3}|AS[- ]?3|AS3\d\d|R-?(?:22|44|66)|ROBINSON|MD[- ]?(?:5|6|9)|MBB|BK[- ]?117|S-?(?:61|64|70|76|92)|AW[- ]?1|A-?1[01]9|H-?1[2-7]\d|HUGHES|BELL|SIKORSKY|EUROCOPTER|AIRBUS HELI|AGUSTA|LEONARDO|\d{3}[A-Z]?-?(?:B2|B3)|20[56][A-Z]|212|407|412|429|505)/i
   return [...planes].filter(([n, m]) => !/heli(?:copter)?s?\b|rotor/i.test(n) && (!m.some(Boolean) || m.some(x => x && !rotor.test(x)))).map(([n]) => ({ name: brand(n), country: 'US' }))
 }
 
 const WEB = /(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|co\.uk|uk|aero|net|org|eu|ca|info|biz|fr|de|je|gg|im|scot|wales|cymru|flights|air)(?:\/\S*)?/i
-/** CAA britannique : nom, nom commercial, site, avions, numéro. */
+/** CAA britannique : nom, nom commercial, site, avions, numéro. Une ligne de moins de quatre cases continue la précédente. */
 export function caa(lines: string[][]): Listed[] {
-  const out: Listed[] = []
-  lines.forEach((cells, i) => {
-    const line = cells.join(' '), name = line.match(/^\s*([A-Z0-9][A-Z0-9 .,&'’()/-]+?\s(?:LIMITED|LTD|PLC|LLP))\b/); if (!name || /^SEE\b|See:/i.test(line)) return
-    const around = [line, ...lines.slice(i + 1, i + 4).map(c => c.join(' '))], stop = around.findIndex((l, k) => k > 0 && /\b(?:LIMITED|LTD|PLC|LLP)\b/.test(l)), mine = (stop > 0 ? around.slice(0, stop) : around), site = mine.join(' ').match(WEB)?.[0], rest = mine.join(' ')
+  const rows: string[][] = []
+  for (const raw of lines) { const cells = raw.map(c => c.replace(/^\d+B(?=\S)/, '').trim()).filter(Boolean); if (cells.length >= 4) rows.push(cells); else if (rows.length && cells.length) rows.at(-1)!.push(...cells) }
+  return rows.flatMap(cells => {
+    const [name, also, ...rest] = cells, all = rest.join(' '); if (!/^[A-Z0-9][A-Z0-9 .,&'’()/-]{2,}$/.test(name) || /^See:/i.test(also) || /^COMPANY/i.test(name)) return []
+    const site = cells.find(c => /^(?:https?:\/\/|www\.)/i.test(c))?.match(WEB)?.[0]
     // La liste mêle avions et hélicoptères : on garde qui exploite au moins un avion.
-    const rotor = /HELICOPTER|ROBINSON|AGUSTA|LEONARDO|SIKORSKY|EUROCOPTER|\bBELL \d/.test(rest), wing = /AIRBUS A\d|BOEING|ATR|CESSNA|BEECH|EMBRAER|GULFSTREAM|BOMBARDIER|DASSAULT|PILATUS|DIAMOND|PIPER|SAAB|DORNIER|BRITTEN|DE HAVILLAND|LEARJET|HAWKER|HONDA|TECNAM|FOKKER|BAE|JETSTREAM/.test(rest)
-    if (rotor && !wing) return
-    out.push({ name: brand(name[1]), country: 'GB', ...(site && { site: `https://${site.replace(/^https?:\/\//i, '').toLowerCase()}` }) })
-  })
-  return out
-}
-const ISO3 = 'AFG AF ALB AL DZA DZ AND AD AGO AO ATG AG ARG AR ARM AM ABW AW AUS AU AZE AZ BHS BS BHR BH BGD BD BRB BB BLR BY BLZ BZ BEN BJ BMU BM BTN BT BOL BO BIH BA BWA BW BRA BR BRN BN BFA BF BDI BI KHM KH CMR CM CAN CA CPV CV CYM KY CAF CF TCD TD CHL CL CHN CN COL CO COM KM COG CG COD CD CRI CR CIV CI CUB CU CUW CW DJI DJ DOM DO ECU EC EGY EG SLV SV GNQ GQ ERI ER ETH ET FJI FJ GAB GA GMB GM GEO GE GHA GH GBR GB GRD GD GTM GT GIN GN GNB GW GUY GY HTI HT HND HN HKG HK IND IN IDN ID IRN IR IRQ IQ ISR IL JAM JM JPN JP JOR JO KAZ KZ KEN KE PRK KP KOR KR KWT KW KGZ KG LAO LA LBN LB LSO LS LBR LR LBY LY MAC MO MDG MG MWI MW MYS MY MDV MV MLI ML MRT MR MUS MU MEX MX MDA MD MNG MN MNE ME MAR MA MOZ MZ MMR MM NAM NA NPL NP NZL NZ NIC NI NER NE NGA NG MKD MK OMN OM PAK PK PAN PA PNG PG PRY PY PER PE PHL PH QAT QA RUS RU RWA RW WSM WS STP ST SAU SA SEN SN SRB RS SYC SC SLE SL SGP SG SLB SB SOM SO ZAF ZA SSD SS LKA LK SDN SD SUR SR SWZ SZ SYR SY TWN TW TJK TJ TZA TZ THA TH TGO TG TTO TT TUN TN TUR TR TKM TM TCA TC UGA UG UKR UA ARE AE USA US URY UY UZB UZ VUT VU VEN VE VNM VN YEM YE ZMB ZM ZWE ZW SMR SM'.split(' ')
-/** EASA : compagnies hors Europe autorisées à y voler. Le code de fin de ligne donne le pays. */
-export function tco(lines: string[][]): Listed[] {
-  return lines.flatMap(cells => {
-    const code = cells.join(' ').match(/\b([A-Z]{3})-\d{4}\s*$/), at = code ? ISO3.indexOf(code[1]) : -1; if (at < 0 || at % 2) return []
-    const country = ISO3[at + 1], named = cells.slice(0, 3).filter(c => c.trim()); let name = named.length > 2 ? named[1] : ''
-    // Colonnes collées : le pays ouvre la ligne, on l'enlève.
-    if (!name) { const words = cells.join(' ').split(' '); let n = 1; while (n < 8 && countryOf(words.slice(0, n).join(' ')) !== country) n++; if (n === 8) return []; while (n < 8 && countryOf(words.slice(n, n + 1).join(' ')) === country && /^(?:of|and|republic)/i.test(words[n])) n++; name = words.slice(n).join(' ').match(/^(.+?\b(?:LTD|LIMITED|INC|LLC|CORP\w*|S\.?A\.?|PLC|JSC|AIRLINES?|AIRWAYS)\b\.?)/i)?.[1] ?? '' }
-    const sold = cells.length > 4 && !/^n\/?a$/i.test(cells[2].trim()) ? cells[2] : name
-    return name ? [{ name: brand(sold), country }] : []
+    const rotor = /HELICOPTER|ROBINSON|AGUSTA|LEONARDO|SIKORSKY|EUROCOPTER|\bBELL \d/.test(all), wing = /AIRBUS A\d|BOEING|ATR|CESSNA|BEECH|EMBRAER|GULFSTREAM|BOMBARDIER|DASSAULT|PILATUS|DIAMOND|PIPER|SAAB|DORNIER|BRITTEN|DE HAVILLAND|LEARJET|HAWKER|HONDA|TECNAM|FOKKER|\bBAE\b|JETSTREAM/.test(all)
+    return rotor && !wing ? [] : [{ name: brand(!/^N\/?A$/i.test(also) && !WEB.test(also) ? also : name), country: 'GB', ...(site && { site: `https://${site.replace(/^https?:\/\//i, '').toLowerCase()}` }) }]
   })
 }
 /** Transports aériens à la demande du Canada, liste tenue par le ministère américain des Transports. */
-export const cato = (lines: string[][]): Listed[] => lines.flatMap(c => { const m = c.join(' ').match(/^\s*\d{1,4}(?:-[A-Z])?\s+(.+?)\s+(?:initial|amended)\b/i); return m && !/heli/i.test(m[1]) ? [{ name: brand(m[1]), country: 'CA' }] : [] })
+export function cato(lines: string[][]): Listed[] {
+  const keep = (n: string) => (/heli/i.test(n) || n.length < 4 || n.length > 90 ? [] : [{ name: brand(n), country: 'CA' }])
+  const rows = lines.flatMap(c => { const m = c.join(' ').match(/^\s*\d{1,4}(?:-[A-Z])?\s+(.+?)\s+(?:initial|amended)\b/i); return m ? [m[1]] : [] }); if (rows.length > 20) return rows.flatMap(keep)
+  // Certaines versions sortent la colonne des noms d'un seul bloc : on coupe après une forme juridique ou une minuscule collée à une majuscule.
+  return lines.flat().filter(c => c.length > 200 && /\b(?:Ltd|Inc)\b/.test(c)).flatMap(c => c.split(/(?<=(?:Ltd|Inc|Corp|Co|Ltee|Limited)\.?)(?=[A-Z0-9][A-Za-z0-9])|(?<=\bLP)(?=[A-Z][a-z])|(?<=[a-z)])(?<!\b(?:Mc|Mac|De|Le))(?=[A-Z0-9])/)).map(n => n.trim()).filter(n => /[a-z]{3}|[A-Z]{3}/.test(n)).flatMap(keep)
+}
 /** DGAC : une société par ligne, souvent suivie de son adresse ou de son numéro. */
 export const dgac = (lines: string[][]): Listed[] => lines.flatMap(c => { const first = c.find(x => /\p{Lu}{3}/u.test(x))?.trim() ?? ''; return /^[\p{Lu}0-9][\p{Lu}0-9 .&'’/-]{3,60}$/u.test(first) && !/^(?:LISTE|DIRECTION|MINIST|EXPLOITANT|COMPAGNIE|NOM|ADRESSE|CERTIFICAT|PAGE|CTA|FR[ .]|AOC|TOTAL|AVIONS?$|R[ÉE]PUBLIQUE|LICENCE|NUM|TYPE|SIGLE|CODE|VILLE|DSAC|DTA|BP |\d+ (?:RUE|AV))/.test(first) ? [{ name: brand(first), country: 'FR' }] : [] })
 

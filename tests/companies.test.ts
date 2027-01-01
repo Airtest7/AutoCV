@@ -3,18 +3,18 @@ import { test } from 'node:test'
 import { readPage } from '../agent/collect'
 import type { Get } from '../lib/ats'
 import { companyKey, emailsIn, guesses, isHome, mergeCompanies, openCall } from '../lib/contacts'
-import { brand, caa, cato, faa, tco, wikidata } from '../lib/lists'
+import { brand, caa, cato, faa, wikidata } from '../lib/lists'
 
 const page = (body: string, title = '') => `<html><head><title>${title}</title></head><body>${body}</body></html>`
 test('noms des listes officielles', () => {
   assert.equal(brand('KENMORE AIR HARBOR, LLC'), 'Kenmore Air Harbor'); assert.equal(brand('SUMMIT AVIATION INC DBA BOZEMAN CHARTER'), 'Bozeman Charter'); assert.equal(brand('0869234 B.C. LTD. (DBA Streak Air)'), 'Streak Air')
   assert.equal(brand('2 EXCEL AVIATION LIMITED'), '2 Excel Aviation'); assert.equal(brand('NHV GROUP S.A.'), 'NHV Group'); assert.equal(brand('Binter Canarias, S.A.'), 'Binter Canarias')
 })
-test('listes FAA, CAA, EASA et Canada', () => {
-  assert.deepEqual(faa([['Part 135'], ['Air Operator Name', 'Registration', 'Aircraft Make/Model/Series'], ['ACME AIR LLC', 'N1', 'CE-208B'], ['ACME AIR LLC', 'N2', 'PC-12'], ['ROTOR CO INC', 'N3', 'BHT-407'], ['SKY HELICOPTERS INC', 'N4', 'CE-172']]), [{ name: 'Acme Air', country: 'US' }])
-  assert.deepEqual(caa([['ACROPOLIS AVIATION LIMITED', 'N/A', 'www.acropolis-aviation.com', 'AIRBUS A320-200', '2363'], ['ALPHA HELI LIMITED', 'N/A', 'N/A', 'ROBINSON R44', '12']]), [{ name: 'Acropolis Aviation', country: 'GB', site: 'https://www.acropolis-aviation.com' }])
-  assert.deepEqual(tco([['Algeria', 'AIR ALGERIE', 'n/a', 'TA/001/1998', 'DZA-0001'], ['Japan ALL NIPPON AIRWAYS Co., Ltd. ALL NIPPON AIRWAYS Co., Ltd. KOKUKUJI 1194 JPN-0003'], ['en-tête']]).map(x => `${x.name}|${x.country}`), ['Air Algerie|DZ', 'All Nippon Airways|JP'])
-  assert.deepEqual(cato([['675 1590877 Alberta Inc dba NorthStar Tours initial Calgary, Alberta 1/5/2017']]), [{ name: 'NorthStar Tours', country: 'CA' }])
+test('listes FAA, CAA et Canada', () => {
+  assert.deepEqual(faa([['Part 135'], ['CFR', 'Name', 'Aircraft M/M/S', 'Registration No.'], ['135', 'ACME AIR LLC', 'CE-208B', 'N1'], ['135', 'ACME AIR LLC', 'PC-12', 'N2'], ['135', 'ROTOR CO INC', 'BHT-407-407', 'N3'], ['135', 'SKY HELICOPTERS INC', 'CE-172', 'N4']]), [{ name: 'Acme Air', country: 'US' }])
+  assert.deepEqual(caa([['35BACROPOLIS AVIATION', '36BN/A', '37Bwww.acropolis-aviation.com', '38BAIRBUS A320-200', '39B2363'], ['LIMITED'], ['429BHELICENTRE LIVERPOOL', '430BSee: KINGMOOR', '431BN/A', '432BN/A'], ['424BALPHA', '425BN/A', '426BN/A', '427BROBINSON R44', '428B2236'], ['417BROBINSON R66']]), [{ name: 'Acropolis Aviation', country: 'GB', site: 'https://www.acropolis-aviation.com' }])
+  const names = 'Jim Pattison Charters Ltd. dba Pattison AirwaysK.D. Air CorporationKasper Aviation Inc.Keewatin Air LPKenn Borek Air Ltd.Kingston Flying Club'
+  assert.deepEqual(cato([[names + 'Zed Air Ltd.'.repeat(8)]]).slice(0, 6).map(c => c.name), ['Pattison Airways', 'K.D. Air', 'Kasper Aviation', 'Keewatin Air', 'Kenn Borek Air', 'Kingston Flying Club'])
   assert.deepEqual(wikidata(JSON.stringify({ results: { bindings: [{ itemLabel: { value: 'Aegean Airlines' }, icao: { value: 'AEE' }, cc: { value: 'GR' }, site: { value: 'http://aegeanair.com' } }, { itemLabel: { value: 'Q123' }, site: { value: 'https://x.y' } }] } })), [{ name: 'Aegean Airlines', country: 'GR', site: 'https://aegeanair.com', code: 'AEE' }])
 })
 test('adresses : le recrutement d’abord, jamais une personne ni une adresse d’assistance', () => {

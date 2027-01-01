@@ -77,7 +77,7 @@ export const DOC_KINDS = {
   carnet: 'Carnet de vol', mcc: 'Attestation MCC', uprt: 'Attestation UPRT', atpl: 'Résultats ATPL théorique',
   passeport: 'Passeport', ecole: "Rapport de l'école", anglais: "Niveau d'anglais", diplome: 'Diplôme',
   heures: "Attestation d'heures", qualification: 'Qualification de type', incident: 'Attestation sans accident ni incident',
-  recommandation: 'Lettres de recommandation', travail: 'Visa ou permis de travail', casier: 'Casier judiciaire', photo: "Photo d'identité", autre: 'À classer',
+  recommandation: 'Lettres de recommandation', travail: 'Visa ou permis de travail', casier: 'Casier judiciaire', photo: "Photo d'identité", perso: 'Pièce personnelle', autre: 'À classer',
 } as const
 export type DocKind = keyof typeof DOC_KINDS
 
@@ -118,7 +118,10 @@ export type Offer = {
   live?: { seat: 'fo' | 'captain' | 'cadet' | 'instructor' | 'pilot'; posted?: string; sure: boolean; guess?: boolean; plane?: string; /** Critères vérifiés à la main. */ checked?: boolean; /** Page qui recrute en continu, sans annonce datée. */ open?: boolean }
 }
 
-export type AppStatus = 'queued' | 'running' | 'needs_you' | 'submitted' | 'failed'
+/** drafted : l'e-mail attend dans les brouillons du candidat, qui l'envoie lui-même. */
+export type AppStatus = 'queued' | 'running' | 'needs_you' | 'drafted' | 'submitted' | 'failed'
+/** Où part un e-mail : boîte de test, brouillons du candidat, ou directement chez l'opérateur. */
+export type MailMode = 'test' | 'draft' | 'send'
 /** Ce que l'agent demande au candidat avant de reprendre. */
 export type Ask =
   | { type: 'question'; key: string; label: string; options?: string[] }
@@ -133,6 +136,6 @@ export type Track = { id: string; offerId: string | null; airline: string; code:
 export type Application = {
   id: string; offerId: string; status: AppStatus; asks: Ask[]; reference: string | null
   /** L'envoi avait commencé quand l'agent s'est arrêté. */
-  real: boolean; uncertain: boolean
+  real: boolean; mode: MailMode; uncertain: boolean
   createdAt: string; updatedAt: string; events: { at: string; message: string }[]
 }
