@@ -179,3 +179,5 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 
 .mien .nom { flex: 1; min-width: 0; max-width: none; min-height: 40px; border: 1px solid transparent; border-radius: 10px; background: none; padding: 0 8px; margin-left: -9px; text-align: left; text-overflow: ellipsis; } .mien .nom:hover { background: var(--champ); } .mien .nom:focus { background: var(--carte); border-color: var(--bleu-plein); }
 .mien > a { flex: none; } .liste > li > .reglage { width: 100%; } .liste > li + li > .reglage::before { content: ''; position: absolute; top: 0; right: 0; left: 20px; height: 1px; background: var(--trait); }
+.liste > li + .mien.reglage::before { content: ''; position: absolute; top: 0; right: 0; left: 20px; height: 1px; background: var(--trait); }
+@media (max-width: 700px) { .segments { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .segments > button { flex: none; white-space: nowrap; } .mien.reglage { gap: 8px 12px; } }

@@ -13,9 +13,13 @@ npm run dev
 
 Ouvre http://localhost:3000. La commande lance trois programmes : le site, l'agent, et un site carrière de test (port 4100) avec sa boîte e-mail de test (port 4125).
 
-**Mode test.** Les agents ne remplissent que les formulaires du site de test (cible dans `agent/process.ts`). Les e-mails arrivent dans la boîte de test, sauf si le candidat relie sa boîte et active les envois réels dans « Ma boîte ». Ils partent alors vraiment chez les opérateurs cochés, un par un.
+**Mode test.** Les agents ne remplissent que les formulaires du site de test (cible dans `agent/process.ts`). Sans boîte reliée, les e-mails arrivent dans la boîte de test.
+
+**Brouillons.** Quand le candidat relie sa boîte (« Ma boîte », mot de passe d'application), chaque e-mail préparé est rangé dans ses brouillons, pièces jointes comprises. Il relit et appuie lui-même sur Envoyer. Le site ne lit rien dans la boîte. L'envoi direct par le site existe aussi, coupé par défaut. Outlook n'est pas encore pris en charge.
 
 **Boîte du candidat.** Gmail, iCloud et Yahoo demandent un mot de passe d'application. Les autres fournisseurs se règlent à la main (serveur SMTP, port 465 ou 587). Outlook, Hotmail et Live ne sont pas pris en charge : Microsoft exige OAuth.
+
+**Annuaire.** Une fois par mois, l'agent lit les listes publiques d'opérateurs (Wikidata, FAA Part 135, CAA britannique, ministère américain des Transports pour le Canada, DGAC), cherche le site de ceux qui n'en ont pas et vérifie que la page est bien la leur. Sur chaque site, il relève la page de recrutement et les seules adresses de service, jamais une adresse au nom d'une personne. Les sites qui refusent la lecture automatique sont laissés de côté. `npm run collect -- --out=releve/releve.json` écrit un relevé que l'agent charge à son démarrage. Le dossier `releve` ne va pas sur GitHub.
 
 **Offres en ligne.** L'agent cherche les annonces de pilote deux fois par jour : systèmes de recrutement connus (`lib/sources.json`), services publics de l'emploi et pages de recrutement de l'annuaire. Il lit des pages publiques, à un rythme lent, respecte `robots.txt` et ne garde que le titre, le lieu, le lien et les critères. Une annonce qui disparaît est retirée. `npm run collect` lance une recherche tout de suite, `COLLECT=0` la coupe. Les critères sont lus par des règles : l'écran invite à vérifier l'annonce.
 
@@ -34,7 +38,8 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `app`, `components` | Pages et interface |
 | `lib/offers.ts` | Offres et critères, avec la page officielle et la date de relevé |
 | `agent/collect.ts`, `lib/ats.ts`, `lib/posting.ts` | Recherche des annonces en ligne, lecteurs par système de recrutement, lecture des critères |
-| `lib/sources.json`, `lib/collected.json` | Listes d'offres connues, et dernier relevé livré avec le code |
+| `lib/sources.json` | Listes d'offres connues |
+| `agent/directory.ts`, `lib/lists.ts`, `lib/contacts.ts` | Annuaire : listes officielles, recherche des sites, adresses de service |
 | `lib/catalog.ts` | Toutes les offres réunies, et les questions qui en débloquent le plus |
 | `lib/operators.json` | Annuaire de 845 opérateurs, établi à partir d'OpenTravelData (CC BY 4.0) et de recherches : nom, code, pays, page de recrutement (379), e-mail (26), et 1 si l'adresse ne sert qu'aux questions. Il dit qui existe, pas qui recrute |
 | `lib/eligibility.ts` | Moteur d'éligibilité |
@@ -45,13 +50,13 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `lib/i18n.ts`, `lib/en.ts` | Français et anglais |
 | `lib/extract.ts`, `lib/read.ts`, `lib/ocr.ts`, `agent/read.ts` | Tri des pièces et lecture automatique |
 | `lib/mail.ts`, `agent/mail.ts` | Candidature par e-mail : modèle, pièces choisies, envoi |
-| `lib/smtp.ts`, `lib/providers.ts` | Boîte du candidat : serveurs, essai, envoi chiffré |
+| `lib/drafts.ts`, `lib/smtp.ts`, `lib/providers.ts` | Boîte du candidat : brouillons, envoi direct, serveurs |
 | `lib/cv.ts`, `lib/pdf.ts` | Contenu du CV et fabrication des PDF |
 | `lib/tailor.ts`, `agent/propose.ts` | Versions adaptées par l'IA |
 | `agent/live.ts` | Vérification en direct : la page est montrée au candidat, ses gestes sont rejoués |
 | `agent/fields.ts` | Association entre les champs d'un formulaire et le profil |
 | `agent/run.ts` | Parcours d'un site carrière |
-| `testsite` | Site carrière et boîte e-mail fictifs |
+| `testsite` | Site carrière et boîtes e-mail fictifs |
 
 ## Règles suivies par les agents
 
