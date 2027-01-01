@@ -5,6 +5,8 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { NAME } from '../lib/brand'
+import { readAnswers } from '../lib/answers'
+import { profileFrom } from '../lib/landing'
 import { readBatch, settlePick } from '../lib/batch'
 import { cleanPatch, newPick, unread, type Pick } from '../lib/batch-parts'
 import { cleanCv, type Cv } from '../lib/cv'
@@ -35,7 +37,7 @@ const isKind = (k: unknown): k is DocKind => typeof k === 'string' && k in DOC_K
 
 export async function authenticate(_: string | null, form: FormData): Promise<string | null> {
   const email = String(form.get('email') ?? '').trim().toLowerCase(), password = String(form.get('password') ?? '')
-  const error = form.get('mode') === 'in' ? await signIn(email, password) : await signUp(email, password)
+  const q = new URLSearchParams(String(form.get('depart') ?? '')), start = readAnswers(k => q.get(k)), error = form.get('mode') === 'in' ? await signIn(email, password) : await signUp(email, password, p => (start ? profileFrom(start, p) : p))
   if (error) return error
   redirect('/dossier')
 }

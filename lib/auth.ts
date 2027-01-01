@@ -3,7 +3,7 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { hashPassword, sha256, token, verifyPassword } from './crypto'
 import { db } from './db'
-import { emptyProfile } from './types'
+import { emptyProfile, type Profile } from './types'
 
 const COOKIE = 'session', DAYS = 30
 
@@ -13,7 +13,7 @@ export async function currentUser() {
   const row = db().prepare('SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?').get(sha256(value), new Date().toISOString()) as { id: string; email: string } | undefined
   return row ?? null
 }
-export async function requireUser() { return (await currentUser()) ?? redirect('/') }
+export async function requireUser() { return (await currentUser()) ?? redirect('/connexion') }
 
 async function openSession(userId: string) {
   const value = token(), expires = new Date(Date.now() + DAYS * 864e5)
@@ -29,12 +29,13 @@ export async function closeSession() {
 // Cinq essais ratés bloquent l'adresse un quart d'heure.
 const failures = new Map<string, { n: number; until: number }>()
 
-export async function signUp(email: string, password: string): Promise<string | null> {
+/** start : ce que le candidat a déjà répondu avant de créer son dossier. */
+export async function signUp(email: string, password: string, start: (p: Profile) => Profile = p => p): Promise<string | null> {
   if (!/^\S+@\S+\.\S+$/.test(email)) return "L'adresse e-mail n'est pas valide."
   if (password.length < 10) return 'Choisis un mot de passe de 10 caractères ou plus.'
   if (db().prepare('SELECT 1 FROM users WHERE email = ?').get(email)) return 'Un dossier existe déjà avec cette adresse. Connecte-toi.'
   const id = randomUUID()
-  db().prepare('INSERT INTO users VALUES (?,?,?,?,?)').run(id, email, hashPassword(password), JSON.stringify({ ...emptyProfile, email }), new Date().toISOString())
+  db().prepare('INSERT INTO users VALUES (?,?,?,?,?)').run(id, email, hashPassword(password), JSON.stringify(start({ ...emptyProfile, email })), new Date().toISOString())
   await openSession(id)
   return null
 }
