@@ -7,6 +7,8 @@ import { AIRCRAFT, findAircraft } from '../lib/aircraft'
 import { LANG } from '../lib/eligibility'
 import { grid, hoursOf, hourWarnings, implied, placed, typeHours, typeRow } from '../lib/profile'
 import { AUTHORITIES, DOC_KINDS, EXTRAS, HOUR_COLS, HOUR_ROWS, MED_LIMITS, RATINGS, type DocKind, type Extra, type HourCol, type HourRow, type Licence, type LicenceType, type Metric, type Profile, type Rating, type TypeRating } from '../lib/types'
+import { openNotes } from '../lib/hour-paths'
+import { HoursRead, type ReadNotes } from './HoursRead'
 import { useT } from './Lang'
 import { Segments } from './ui'
 
@@ -44,12 +46,12 @@ function Hours({ value, label, onSave, className }: { value: number | null | und
 
 const MAIN_RATINGS: Rating[] = ['sepLand', 'mepLand', 'night', 'pbn', 'fi', 'iri', 'cri', 'tri', 'sfi'], MAIN_LIMITS = ['OML', 'TML', 'VDL', 'VML', 'VNL', 'OCL', 'SIC']
 /** needs : ce que les offres ouvertes à ce profil demandent vraiment. Le reste n'est pas affiché, l'agent le demandera si un formulaire l'exige. */
-export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: string[]; profile: Profile; countries: Country[]; pieces: Piece[]; ai: boolean }) {
-  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [wide, setWide] = useState(false), [codes, setCodes] = useState(false), [all, setAll] = useState(false), [more, setMore] = useState(false)
+export function ProfileForm({ profile, countries, pieces, ai, needs, notes, start: first }: { /** Heures lues, à vérifier par le candidat. */ notes: ReadNotes[]; start?: string; needs: string[]; profile: Profile; countries: Country[]; pieces: Piece[]; ai: boolean }) {
+  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>(GROUPS.some(g => g[0] === first) ? first as Group : 'identite'), [wide, setWide] = useState(false), [codes, setCodes] = useState(false), [all, setAll] = useState(false), [more, setMore] = useState(false)
   const busy = pieces.some(x => x.read?.status === 'queued' || x.read?.status === 'running')
   useEffect(() => { if (!busy) return; const timer = setInterval(() => router.refresh(), 1500); return () => clearInterval(timer) }, [busy, router])
   // Une lecture terminée apporte de nouvelles valeurs : on les affiche sans recharger la page.
-  const read = JSON.stringify(profile.sources), last = useRef(read)
+  const read = JSON.stringify([profile.sources, notes]), last = useRef(read)
   useEffect(() => { if (last.current !== read) { last.current = read; setP(profile) } }, [read, profile])
 
   const save = (patch: Record<string, unknown>) => {
@@ -82,7 +84,7 @@ export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: 
   }
   const types = p.types ?? [], setType = (i: number, patch: Partial<TypeRating>) => save({ types: types.map((x, n) => (n === i ? { ...x, ...patch } : x)) })
   const full = grid(p), byType = typeHours(p), facts = implied(p), rows = (Object.keys(HOUR_ROWS) as HourRow[]).filter(r => all || r === 'sep' || r === 'mep' || Object.values(full[r] ?? {}).some(Boolean))
-  const cols = Object.keys(HOUR_COLS) as HourCol[], spread = placed(p), rest = p.totalHours !== null ? Math.round((p.totalHours - spread) * 100) / 100 : 0, warnings = hourWarnings(p, t), count = Object.keys(p.sources).length
+  const cols = Object.keys(HOUR_COLS) as HourCol[], spread = placed(p), rest = p.totalHours !== null ? Math.round((p.totalHours - spread) * 100) / 100 : 0, warnings = hourWarnings(p, t), unclear = notes.reduce((n, d) => { const o = openNotes(d.notes); return n + o.asks.length + o.twice.length }, 0), count = Object.keys(p.sources).length
   // Un total se remplit seul dès qu'on peut le déduire. La saisie du candidat reste possible.
   const known = (m: Metric) => { const h = hoursOf(p, m); return h && h.min > 0 ? h.min : null }
   const typed = (m: Metric) => (m === 'total' ? p.totalHours : m === 'pic' ? p.picHours : p.totals?.[m] ?? null)
@@ -103,7 +105,7 @@ export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: 
 
   return (
     <div className="pile" style={{ gap: 24 }}>
-      {count > 0 && <div className="note ligne" style={{ display: 'flex', justifyContent: 'space-between' }} role="status"><span style={{ flex: '1 1 260px' }}><b>{t(`${count} ${count > 1 ? 'valeurs viennent' : 'valeur vient'} de tes pièces.`, `${count} ${count > 1 ? 'values come' : 'value comes'} from your documents.`)}</b> {t('Vérifie les cases marquées « Lu dans », une lecture peut se tromper.', 'Check the fields marked “Read in”, reading can make mistakes.')}</span><button className="btn" disabled={pending} onClick={() => { setP({ ...p, sources: {} }); start(() => confirmRead()) }}>{t('Tout est juste', 'All correct')}</button></div>}
+      {count > 0 && <div className="note ligne" style={{ display: 'flex', justifyContent: 'space-between' }} role="status"><span style={{ flex: '1 1 260px' }}><b>{t(`${count} ${count > 1 ? 'valeurs viennent' : 'valeur vient'} de tes pièces.`, `${count} ${count > 1 ? 'values come' : 'value comes'} from your documents.`)}</b> {unclear > 0 ? <button type="button" className="lien" style={{ minHeight: 0, padding: 0 }} onClick={() => setTab('heures')}>{t(`Il reste ${unclear} ${unclear > 1 ? 'nombres d’heures à préciser' : 'nombre d’heures à préciser'}`, `${unclear} hour ${unclear > 1 ? 'figures' : 'figure'} left to clear up`)}</button> : t('Vérifie les cases marquées « Lu dans », une lecture peut se tromper.', 'Check the fields marked “Read in”, reading can make mistakes.')}</span><button className="btn" disabled={pending} onClick={() => { setP({ ...p, sources: {} }); start(() => confirmRead()) }}>{t('Tout est juste', 'All correct')}</button></div>}
       {error && <p className="ko" role="alert">{t("Ton dernier changement n'a pas été enregistré. Vérifie ta connexion et refais-le.", 'Your last change was not saved. Check your connection and do it again.')}</p>}
       <div className="defile"><Segments label={t('Parties du profil', 'Profile sections')} value={tab} options={GROUPS.map(([k, l, e]) => [k, t(l, e)])} onPick={setTab} /></div>
 
@@ -148,6 +150,7 @@ export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: 
         </section></>}
 
       {tab === 'heures' && <>
+        {notes.length > 0 && <HoursRead docs={notes} profile={p} />}
         {fills.length > 0 && <p className="note"><span>{t(`Tes heures sur ${planes.join(', ')} remplissent déjà : ${fills.join(', ')}.`, `Your ${planes.join(', ')} hours already fill in: ${fills.join(', ')}.`)}</span></p>}
         <div><div className="liste">{total('total', t('Total', 'Total time'))}{total('pic', t('Commandant de bord (CDB)', 'Pilot in command (PIC)'))}{roles.map(([m, l, e]) => total(m, t(l, e)))}</div>
           {warnings.map(w => <p className="petit ko" role="alert" style={{ padding: '8px 4px' }} key={w}>{w}</p>)}</div>

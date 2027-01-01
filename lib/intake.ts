@@ -2,9 +2,10 @@ import { PDFDocument } from 'pdf-lib'
 import { parseCv } from './cv'
 import { addDoc, editProfile, finishRead, getCvs, getLetters, listDocs, readDoc, removeDoc, requestRead, saveCv, saveLetter, setDocInfo, setDocLang, type Doc } from './db'
 import { mergeProfile } from './extract'
+import { forgetHours } from './hour-paths'
 import { groupPages, describe } from './recognize'
 import { readLocally } from './read'
-import type { Line } from './hours'
+import { HOURS_READ, readHoursOf, type Line } from './hours'
 import type { DocKind } from './types'
 
 // Ce qui se passe une fois une pièce reconnue : son contenu va dans le profil, le CV ou la lettre.
@@ -17,9 +18,11 @@ export function newCv(userId: string, id: string) { for (const d of listDocs(use
 /** Range le contenu d'une pièce et dit combien de cases du profil elle a remplies. */
 export function learn(userId: string, doc: Doc, kind: DocKind, text: string, lines: Line[], ocr: boolean): number {
   const facts = readLocally(kind, text, lines)
-  setDocInfo(userId, doc.id, describe(kind, text, facts, ocr))
+  const counts = kind === 'cv' || kind === 'carnet' || kind === 'heures'
+  setDocInfo(userId, doc.id, { ...describe(kind, text, facts, ocr), ...(counts && { v: HOURS_READ, notes: readHoursOf(lines).notes.slice(0, 80) }) })
   let filled = 0
-  const profile = editProfile(userId, p => {
+  const profile = editProfile(userId, old => {
+    const p = counts ? forgetHours(old, { name: doc.filename, kind }) : old
     // Un passeport donne tous les prénoms : il complète une identité vide, il ne change pas celle que le candidat utilise.
     if (kind !== 'cv' && p.lastName) { delete facts.firstName; delete facts.lastName }
     const m = mergeProfile(p, facts, { name: doc.filename, kind }); filled = m.filled.length; return m.profile

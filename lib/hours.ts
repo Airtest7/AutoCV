@@ -1,6 +1,8 @@
 import { aircraftAt, type Aircraft } from './aircraft'
 import type { Extra, HourCol, HourRow, Metric, Profile, TypeRating } from './types'
 
+/** À augmenter quand la lecture des heures change : les pièces déjà déposées sont alors relues une fois. */
+export const HOURS_READ = 2
 /** Un morceau de texte et sa place sur la ligne : c'est ce qui permet de relire un tableau. */
 export type Cell = { x: number; w: number; text: string }
 export type Line = Cell[]
@@ -187,7 +189,7 @@ function sentence(p: Parsed, lost: (n: number) => void): Fact[] {
 
 const mid = (c: Cell) => c.x + c.w / 2, over = (a: Cell, b: Cell) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0
 /** Un nombre d'heures écrit dans la pièce : où il est rangé, ou pourquoi il ne l'est pas. */
-export type HourNote = { /** La ligne telle qu'elle est écrite. */ line: string; n: number; /** Case du profil. Null : à préciser par le candidat. */ path: string | null; /** Le site hésite, ou a calculé. */ why?: 'inconnu' | 'vague' | 'deux' | 'trop' | 'simu' | 'somme' }
+export type HourNote = { /** La ligne telle qu'elle est écrite. */ line: string; n: number; /** Case du profil. Null : à préciser par le candidat. */ path: string | null; /** Le site hésite, ou a calculé. */ why?: 'inconnu' | 'vague' | 'deux' | 'trop' | 'simu' | 'somme'; /** Précisé par le candidat. */ ok?: boolean }
 type Lost = { n: number; line: string; at: number; x: number }
 function collect(lines: Line[]): { facts: Fact[]; rated: Aircraft[]; lost: Lost[] } {
   const facts: Fact[] = [], rated: Aircraft[] = [], lost: Lost[] = []

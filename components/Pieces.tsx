@@ -6,6 +6,7 @@ import { changeKind, deleteDoc, dropFiles, keepWhole, renameDoc } from '../app/a
 import type { Sections, Slot } from '../lib/checklist'
 import type { Doc, ReadState } from '../lib/db'
 import { countryName } from '../lib/geo'
+import { openNotes } from '../lib/hour-paths'
 import { DOC_KINDS, type DocKind } from '../lib/types'
 import { useT } from './Lang'
 import { Check } from './ui'
@@ -69,6 +70,7 @@ export function Pieces({ docs, sections, reads }: { docs: Doc[]; sections: Secti
   // Ce qui vient d'être déposé, dans l'ordre : un PDF séparé apparaît sous la forme de ses pièces.
   type Row = { s: Sent; d: Doc | null; i: number; n: number }
   const recent = sent.flatMap((s): Row[] => { const mine = s.id ? docs.filter(d => d.id === s.id || d.part === s.id) : []; return mine.length ? mine.map((d, i) => ({ s, d, i, n: mine.length })) : s.state === 'ok' ? [] : [{ s, d: null, i: 0, n: 1 }] })
+  const unclear = docs.reduce((n, d) => { const o = openNotes(d.info?.notes ?? []); return n + o.asks.length + o.twice.length }, 0)
   const later = loose.filter(d => !recent.some(r => r.d?.id === d.id))
   const filled = recent.reduce((n, r) => n + (r.d ? reads[r.d.id]?.filled ?? 0 : 0), 0), waiting = recent.filter(r => r.s.state === 'envoi' || (r.d && busy(r.d.id))).length
   return (
@@ -82,7 +84,7 @@ export function Pieces({ docs, sections, reads }: { docs: Doc[]; sections: Secti
           <span className="btn">{t('Choisir des fichiers', 'Choose files')}</span>
         </label>
         {recent.length > 0 && <section className="carte reconnues" aria-live="polite">
-          <header><b>{waiting ? t(`Lecture de ${waiting} ${waiting > 1 ? 'pièces' : 'pièce'}…`, `Reading ${waiting} ${waiting > 1 ? 'documents' : 'document'}…`) : loose.length ? t('Il reste un type à choisir', 'One type left to choose') : t('Tout est rangé', 'Everything is filed')}</b>{filled > 0 && <span className="petit"><span className="ok">{t(`${filled} ${filled > 1 ? 'cases remplies' : 'case remplie'} dans ton profil.`, `${filled} profile ${filled > 1 ? 'fields' : 'field'} filled in.`)}</span> <Link href="/dossier/profil">{t('Vérifier', 'Check')}</Link></span>}</header>
+          <header><b>{waiting ? t(`Lecture de ${waiting} ${waiting > 1 ? 'pièces' : 'pièce'}…`, `Reading ${waiting} ${waiting > 1 ? 'documents' : 'document'}…`) : loose.length ? t('Il reste un type à choisir', 'One type left to choose') : t('Tout est rangé', 'Everything is filed')}</b>{filled > 0 && <span className="petit"><span className="ok">{t(`${filled} ${filled > 1 ? 'cases remplies' : 'case remplie'} dans ton profil.`, `${filled} profile ${filled > 1 ? 'fields' : 'field'} filled in.`)}</span> <Link href={docs.some(d => d.info?.notes?.length) ? '/dossier/profil?partie=heures' : '/dossier/profil'}>{t('Vérifier', 'Check')}</Link></span>}</header>
           <ul>{recent.map(({ s, d, i, n }) => {
             const wait = s.state === 'envoi' || (d && busy(d.id)), bad = s.state === 'refuse' || s.state === 'perdu', r = d ? reads[d.id] : undefined
             return <li className="rang" key={`${s.key}-${d?.id ?? ''}`}>
@@ -94,6 +96,7 @@ export function Pieces({ docs, sections, reads }: { docs: Doc[]; sections: Secti
             </li>
           })}</ul></section>}
       </div>
+      {unclear > 0 && <p className="note alerte" style={{ marginTop: 20 }}><span><b>{t(`${unclear} ${unclear > 1 ? 'nombres d’heures peuvent' : 'nombre d’heures peut'} vouloir dire plusieurs choses.`, `${unclear} hour ${unclear > 1 ? 'figures' : 'figure'} could mean several things.`)}</b> <Link href="/dossier/profil?partie=heures">{t('Dire au site de quoi il s’agit', 'Tell the site what they are')}</Link></span></p>}
       {later.length > 0 && <section className="groupe"><h2>{t('À classer', 'To sort')}</h2><div className="carte pad" style={{ paddingBlock: 16 }}><p className="petit gris">{t("Choisis le type de ces fichiers pour que les agents puissent s'en servir.", 'Choose what these files are so the agents can use them.')}</p>{files(later, true)}</div></section>}
       <section className="groupe"><h2>{t('Ce qui te sert', 'What you need')}</h2><ul className="liste">{sections.main.map(row)}</ul></section>
       {sections.kept.length > 0 && <details className="groupe"><summary>{t('Aussi dans ton dossier', 'Also in your file')} ({sections.kept.length})</summary><p className="petit gris" style={{ margin: '0 4px 12px' }}>{t('Peu de compagnies les demandent. Le site les joint seulement quand une offre les réclame.', 'Few airlines ask for these. The site only attaches them when a job requires them.')}</p><ul className="liste">{sections.kept.map(row)}</ul></details>}

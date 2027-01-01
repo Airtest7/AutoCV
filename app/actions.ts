@@ -10,6 +10,7 @@ import { renderCv } from '../lib/render'
 import { cleanStyle, type Style } from '../lib/style'
 import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocInfo, setDocKind, setDocLabel, finishRead, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
+import { isHourPath, placeNote } from '../lib/hour-paths'
 import { companyKey } from '../lib/contacts'
 import { cleanMail, isEmail, type Mail } from '../lib/mail'
 import { checkDrafts, imapProblem } from '../lib/drafts'
@@ -101,7 +102,20 @@ export async function updateProfile(patch: Record<string, unknown>) {
   revalidatePath('/', 'layout')
 }
 /** Le candidat a relu ce qui a été lu dans ses pièces : ces valeurs deviennent les siennes. */
-export async function confirmRead() { const u = await requireUser(); editProfile(u.id, p => ({ ...p, sources: {} })); revalidatePath('/', 'layout') }
+export async function confirmRead() {
+  const u = await requireUser(); editProfile(u.id, p => ({ ...p, sources: {} }))
+  for (const d of listDocs(u.id)) if (d.info?.notes) setDocInfo(u.id, d.id, { ...d.info, notes: undefined })
+  revalidatePath('/', 'layout')
+}
+/** Le candidat dit à quoi correspond un nombre d'heures lu dans une pièce. */
+export async function sortHour(docId: string, at: number, to: string) {
+  const u = await requireUser(), d = listDocs(u.id).find(x => x.id === docId), notes = d?.info?.notes, note = notes?.[Number(at)]
+  if (!d || !notes || !note || (to !== 'rien' && !isHourPath(String(to)))) return
+  editProfile(u.id, p => placeNote(p, note, to).profile)
+  // Deux valeurs pour une même case : en choisir une règle aussi l'autre.
+  const next = notes.map((x, i) => (i === Number(at) ? { line: x.line, n: x.n, path: to === 'rien' ? null : to, ok: true } : to !== 'rien' && x.path === to && x.why !== 'somme' ? { ...x, why: undefined, ok: true, ...(x.n !== note.n && { path: null }) } : x))
+  setDocInfo(u.id, d.id, { ...d.info, notes: next }); revalidatePath('/', 'layout')
+}
 export async function readPiece(id: string, ai: boolean) { const u = await requireUser(); if (!ai || aiReady()) requestRead(u.id, id, ai ? 'ai' : 'local'); revalidatePath('/', 'layout') }
 
 export async function updateMail(offerId: string, mail: Mail | null) {

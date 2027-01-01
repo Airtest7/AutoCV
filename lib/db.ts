@@ -9,6 +9,7 @@ import type { Cv } from './cv'
 import { countryName } from './geo'
 import type { Mail } from './mail'
 import { offerById } from './offers'
+import type { HourNote } from './hours'
 import { sift } from './posting'
 import type { Proposal } from './tailor'
 import { providerOf, SERVERS } from './providers'
@@ -73,6 +74,13 @@ export function claimRead(): ReadJob | null {
   const r = db().prepare("UPDATE reads SET status = 'running' WHERE rowid = (SELECT rowid FROM reads WHERE status = 'queued' ORDER BY rowid LIMIT 1) RETURNING doc_id, mode").get() as Row | undefined
   const d = r && db().prepare('SELECT user_id FROM documents WHERE id = ?').get(r.doc_id) as Row | undefined
   return r && d ? { docId: r.doc_id, userId: d.user_id, mode: r.mode } : null
+}
+/** Relit une fois les pièces dont les heures ont été lues par une version précédente. Une lecture par l'IA, ou déjà vérifiée par le candidat, reste. */
+export function rereadHours(version: number) {
+  for (const r of db().prepare("SELECT d.id, d.user_id, d.info, d.filename FROM documents d JOIN reads r ON r.doc_id = d.id WHERE d.kind IN ('cv','carnet','heures') AND d.offer_id IS NULL AND d.made = 0 AND r.status = 'done' AND r.mode != 'ai'").all() as Row[]) {
+    if (((r.info ? JSON.parse(r.info) : {}) as DocInfo).v === version || !Object.values(getProfile(r.user_id).sources).some(s => s.name === r.filename)) continue
+    requestRead(r.user_id, r.id, 'local')
+  }
 }
 export const finishRead = (docId: string, status: 'done' | 'error', filled: number, error: string | null = null) => { db().prepare('UPDATE reads SET status = ?, filled = ?, error = ? WHERE doc_id = ?').run(status, filled, error, docId) }
 export const getReads = (userId: string): Record<string, ReadState> =>
@@ -180,7 +188,7 @@ export const getSent = (userId: string): Record<string, SentMail> =>
 // Pièces : les fichiers sont chiffrés sur le disque.
 /** Ce que la lecture a reconnu dans une pièce. */
 /** Ce que la lecture a vu sur la pièce, sans phrase : l'écran le dit dans la langue du candidat. */
-export type DocInfo = { expires?: string; cls?: string; level?: number; hours?: number; country?: string; /** Licences, avions ou limitations. */ names?: string[]; /** Lue sur une image. */ ocr?: boolean }
+export type DocInfo = { expires?: string; cls?: string; level?: number; hours?: number; country?: string; /** Licences, avions ou limitations. */ names?: string[]; /** Lue sur une image. */ ocr?: boolean; /** Nombres d'heures lus, avec leur ligne. Retirés une fois vérifiés par le candidat. */ notes?: HourNote[]; /** Version de la lecture des heures. */ v?: number }
 export type Doc = { id: string; offerId: string | null; kind: DocKind; filename: string; mime: string; size: number; createdAt: string; lang?: 'fr' | 'en' | null; /** Nom donné par le candidat à un fichier personnel. */ label?: string | null; made?: boolean; info?: DocInfo | null; part?: string | null }
 const toDoc = (r: Row): Doc => ({ id: r.id, offerId: r.offer_id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, createdAt: r.created_at, lang: r.lang ?? null, label: r.label ?? null, made: !!r.made, info: r.info ? JSON.parse(r.info) : null, part: r.part ?? null })
 const pieceFile = (id: string) => join(dataDir(), 'pieces', id)
