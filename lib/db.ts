@@ -125,7 +125,8 @@ export function saveCompanies(list: Company[]) {
 /** Relevé fait sur une autre base : annonces et compagnies, rangées comme si l'agent venait de les trouver. */
 export function importRecord(r: { at: string; postings: { source: string; offer: Offer }[]; companies: Company[]; sources: { key: string; name: string; at: string; found: number; error: string | null }[] }) {
   const done = db().prepare("SELECT checked_at FROM sources WHERE key = 'releve'").get() as Row | undefined; if (done && done.checked_at >= r.at) return 0
-  saveCompanies(r.companies)
+  // L'annuaire du relevé contient déjà tout ce que celui-ci savait : il le remplace, erreurs comprises.
+  db().exec('DELETE FROM companies'); saveCompanies(r.companies)
   const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body, last_seen = excluded.last_seen, gone = 0')
   const list = r.postings.filter(p => p.offer.live?.open || isPilotJob(p.offer.titleEn || p.offer.title)), read = new Set(r.sources.filter(s => !s.error).map(s => s.key)), here = new Set(list.map(p => p.offer.id))
   db().exec('BEGIN')

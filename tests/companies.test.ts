@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Offer } from '../lib/types'
 import { test } from 'node:test'
-import { readPage } from '../agent/collect'
+import { learned, readPage } from '../agent/collect'
 import type { Get } from '../lib/ats'
 import { companyKey, emailsIn, guesses, isHome, mergeCompanies, openCall } from '../lib/contacts'
 import { brand, caa, cato, faa, wikidata } from '../lib/lists'
@@ -49,8 +49,14 @@ test('site d’une compagnie : de l’accueil à la page pilote, avec l’adress
 test('annuaire : adresses probables, vérification et fusion sans doublon', () => {
   assert.deepEqual(guesses('Kenmore Air', 'US').slice(0, 2), ['kenmoreair.com', 'kenmoreair.aero']); assert.ok(guesses('Loganair', 'GB').includes('loganair.co.uk'))
   assert.ok(isHome(page('Kenmore Air flights, charters and our aircraft fleet of seaplanes', 'Kenmore Air'), 'Kenmore Air')); assert.ok(!isHome(page('This domain is for sale: aviation aircraft flights charter kenmore'), 'Kenmore Air')); assert.ok(!isHome(page('Kenmore washing machines'), 'Kenmore Air'))
-  const all = mergeCompanies([{ name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs' }], [{ name: 'Aegean', code: '', country: 'GR', site: 'https://a.test/' }, { name: 'Autre nom', code: 'AEE', country: 'GR', email: 'hr@a.test', ask: 0 }, { name: 'Nouvelle', code: '', country: 'FR' }])
+  const all = mergeCompanies([{ name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs' }], [{ name: 'Aegean', code: '', country: 'GR', site: 'https://a.test/' }, { name: 'Aegean Air Services Hellas', code: 'AEE', country: 'GR', email: 'hr@a.test', ask: 0 }, { name: 'Nouvelle', code: '', country: 'FR' }])
   assert.equal(all.length, 2); assert.deepEqual(all[0], { name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs', site: 'https://a.test/', email: 'hr@a.test', ask: 0 }); assert.equal(companyKey(all[0]), 'aegean|GR')
+})
+test('un e-mail ne passe jamais d’une compagnie à une autre par des initiales communes', () => {
+  const dale = learned({ name: 'Dale Aviation', code: '', country: 'US', site: 'https://dale-aviation.test/' }, { email: 'recruitment@dale-aviation.test', ask: 0 }); assert.equal(dale.code, '')
+  const delta = { name: 'Delta Air Lines', code: 'DAL', country: 'US', site: 'https://delta.test/' }; assert.equal(mergeCompanies([delta], [{ ...dale, site: 'https://dale-aviation.test/' }])[0].email, undefined)
+  // Même avec un sigle identique, deux noms sans rapport sont deux compagnies.
+  const both = mergeCompanies([delta], [{ ...dale, code: 'DAL', site: 'https://dale-aviation.test/' }]); assert.equal(both.length, 2); assert.equal(both[0].email, undefined)
 })
 test('relevé importé : les fausses annonces restent dehors, une annonce disparue s’efface, un relevé déjà chargé ne revient pas', async () => {
   process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-')); const { importRecord, listPostings, directory } = await import('../lib/db')

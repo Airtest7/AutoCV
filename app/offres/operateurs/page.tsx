@@ -3,17 +3,21 @@ import { OffersHead, Shell } from '../../../components/Shell'
 import { requireUser } from '../../../lib/auth'
 import { catalog } from '../../../lib/catalog'
 import { companyKey, keyOfName } from '../../../lib/contacts'
-import { directory, lastCollect, listContacts, listTracks } from '../../../lib/db'
+import { keyOf } from '../../../lib/ats'
+import { directory, lastCollect, listContacts, listSources, listTracks } from '../../../lib/db'
 import { countryName } from '../../../lib/geo'
 import { getLang } from '../../../lib/lang'
 
 export default async function Page() {
   const user = await requireUser(), lang = await getLang(), contacts = listContacts(user.id), mine = new Set(contacts.flatMap(o => [keyOfName(o.airline), o.email!.toLowerCase()])), sent = new Set(listTracks(user.id).map(o => keyOfName(o.airline)))
-  // Le code seul ne suffit pas : des opérateurs sans code officiel partagent un sigle avec une compagnie d'un autre pays.
-  const count = new Map<string, number>(); for (const o of catalog()) if (o.status !== 'fermee') for (const k of new Set([`${o.code}${o.country}`, `${keyOfName(o.airline)}|`, companyKey({ name: o.airline, country: o.country })])) count.set(k, (count.get(k) ?? 0) + 1)
-  const list: Operator[] = directory().map(c => {
+  // Le sigle d'une annonce trouvée en ligne peut n'être que des initiales : seul celui des fiches relevées à la main sert à rapprocher.
+  const count = new Map<string, number>(), dead = new Set(listSources().filter(s => /page inaccessible|ENOTFOUND/.test(s.error ?? '')).map(s => s.key))
+  for (const o of catalog()) if (o.status !== 'fermee') for (const k of new Set([...(o.live ? [] : [`${o.code}${o.country}`]), `${keyOfName(o.airline)}|`, companyKey({ name: o.airline, country: o.country })])) count.set(k, (count.get(k) ?? 0) + 1)
+  const list: Operator[] = directory().flatMap(c => {
     const name = keyOfName(c.name), offers = count.get(companyKey(c)) ?? (c.code.length === 3 && c.country ? count.get(c.code + c.country) : undefined) ?? (c.country ? undefined : count.get(`${name}|`))
-    return { key: companyKey(c), name: c.name, code: c.code, country: c.country, ...(c.url && { url: c.url }), ...(c.site && { site: c.site }), ...(c.email && { email: c.email, ask: c.ask ?? 0 }), ...(offers && { offers }), ...(mine.has(name) || (c.email && mine.has(c.email.toLowerCase())) ? { listed: true } : {}), ...(sent.has(name) && { sent: true }) }
+    // Un site qui ne répond plus et rien d'autre : la compagnie a sans doute fermé.
+    const site = c.site && !dead.has(keyOf({ ats: 'page', id: c.site })) ? c.site : undefined; if (c.site && !site && !c.url && !c.email && !offers) return []
+    return [{ key: companyKey(c), name: c.name, code: c.code, country: c.country, ...(c.url && { url: c.url }), ...(site && { site }), ...(c.email && { email: c.email, ask: c.ask ?? 0 }), ...(offers && { offers }), ...(mine.has(name) || (c.email && mine.has(c.email.toLowerCase())) ? { listed: true } : {}), ...(sent.has(name) && { sent: true }) }]
   })
   // Ceux qu'on peut contacter tout de suite passent devant : adresse de recrutement, adresse générale, page de recrutement.
   const rank = (o: Operator) => (o.email ? (o.ask === 0 ? 0 : o.ask === 2 ? 1 : 2) : o.url ? 3 : o.site ? 4 : 5)

@@ -42,7 +42,7 @@ export function emailsIn(html: string, url: string): Address[] {
     if (!hiring && !(GENERAL.test(user) && own)) return
     // Une adresse d'un autre domaine n'est retenue que si elle sert clairement à recruter.
     if (!own && !hiring) return
-    if (NOT_FOR_CV.test(near)) return
+    if (NOT_FOR_CV.test(near) || (!own && /cruise|hotel|resort/.test(host))) return
     const ask = hiring ? (HIRING.test(user) ? askOf(email, near) : 0) : 2, old = out.get(email)
     if (!old || ask < old.ask) out.set(email, { email, ask })
   }
@@ -59,7 +59,7 @@ const SHUT = /no (?:current(?:ly)? |open |available |pilot |job )*(?:vacanc|open
 /** La page recrute-t-elle des pilotes en continu, sans annonce datée ? « ferme » quand elle dit le contraire. */
 export function openCall(html: string, url: string): 'ouvert' | 'ferme' | null {
   const body = low(plainText(html)), heads = low([...html.matchAll(/<(?:title|h[1-3])\b[^>]*>([\s\S]*?)<\/(?:title|h[1-3])>/gi)].map(m => plainText(m[1])).join('\n'))
-  const path = low(new URL(url).pathname); if (path.length < 2 || /cabin-?crew|cabin-?attendant|helico|calc|enroll|academy|flight-?school|(?:^|[-_/])news/.test(path)) return null
+  const path = low(new URL(url).pathname); if (path.length < 2 || /cabin-?crew|cabin-?attendant|helico|calc|enroll|academy|flight-?school|courses?\/|\/ft\/|pathway|flight-?path|pilot-program|career-path|become-an?-|drone|heli-?[kc]opter|marine-pilot|coordinator|training-chief|\/blank$|\/about-[^/]+$|(?:^|[-_/])news/.test(path)) return null
   const named = CREW.test(heads) || /pilot|flight-?crew|cockpit/.test(low(new URL(url).pathname)); if (!named || body.length < 250 || !INVITES.test(body)) return null
   // Le mot doit revenir dans le texte : un menu qui cite « Pilotes » ne suffit pas.
   if ((body.match(new RegExp(CREW, 'g')) ?? []).length < 3 || !/licen[cs]|hours|heures|stunden|horas|ore di volo|rating|qualification|medical|requirement|requisit|voraussetzung|experience/.test(body)) return null
@@ -84,12 +84,15 @@ export function guesses(name: string, country: string): string[] {
   if (joined.length < 5 || joined.length > 40) return []
   return [...new Set([...ends.map(e => `${joined}.${e}`), ...(words.length > 1 ? [`${words.join('-')}.com`] : []), ...(short !== joined && short.length > 5 ? [`${short}.com`] : []), ...(WEAK.has(words.at(-1)!) ? [] : [`fly${joined}.com`])])]
 }
-/** Complète l'annuaire sans doublon : même nom dans le même pays, même sigle, ou même site. */
+const strong = (s: string) => low(s).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !WEAK.has(w))
+/** Un sigle commun ne suffit pas : il faut aussi un mot du nom en commun. */
+const kin = (a: Company, b: Company) => { const w = strong(a.name); return strong(b.name).some(x => w.includes(x)) }
+/** Complète l'annuaire sans doublon : même nom dans le même pays, même site, ou même sigle avec un nom proche. */
 export function mergeCompanies(base: Company[], added: Company[]): Company[] {
   const out = base.map(c => ({ ...c })), by = new Map<string, Company>(), keys = (c: Company) => [companyKey(c), ...(c.code.length === 3 && c.country ? [`code:${c.code}${c.country}`] : []), ...(c.site ? [`site:${rootOf(new URL(c.site).hostname)}`] : [])]
   const index = (c: Company) => { for (const k of keys(c)) if (!by.has(k)) by.set(k, c) }; out.forEach(index)
   for (const a of added) {
-    const old = keys(a).map(k => by.get(k)).find(Boolean) ?? (a.country ? undefined : by.get(`${keyOfName(a.name)}|`))
+    const old = keys(a).map(k => { const c = by.get(k); return c && (!k.startsWith('code:') || kin(c, a)) ? c : undefined }).find(Boolean) ?? (a.country ? undefined : by.get(`${keyOfName(a.name)}|`))
     if (!old) { const c = { ...a, country: a.country ?? '', code: a.code ?? '' }; out.push(c); index(c); continue }
     old.site ??= a.site; old.url ||= a.url; old.code ||= a.code; if (!old.email && a.email) { old.email = a.email; old.ask = a.ask } if (a.tried) old.tried = a.tried; index(old)
   }

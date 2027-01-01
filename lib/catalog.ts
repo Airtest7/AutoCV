@@ -12,7 +12,10 @@ export const seat = (o: Offer): Seat => o.live?.seat ?? seatOf(o.titleEn || o.ti
 /** Toutes les offres : celles dont les critères ont été relevés à la main, et les annonces trouvées en ligne. Le même poste n'apparaît qu'une fois. */
 export function catalog(found = listPostings(), fixed = OFFERS): Offer[] {
   // Une page de candidature ouverte ne s'ajoute pas aux annonces précises de la même compagnie.
-  const who = (o: Offer) => `${key(o.airline)}|${o.country}`, precise = new Set([...found.filter(o => !o.live?.open), ...fixed.filter(o => o.status !== 'fermee')].map(who)), live = found.filter(o => !o.live?.open || !precise.has(who(o)))
+  const who = (o: Offer) => `${key(o.airline)}|${o.country}`, precise = new Set([...found.filter(o => !o.live?.open), ...fixed.filter(o => o.status !== 'fermee')].map(who)), opened = new Map<string, Offer>()
+  // Une seule candidature ouverte par compagnie, celle où l'on peut écrire si elle existe.
+  for (const o of found) if (o.live?.open && !precise.has(who(o)) && (!opened.has(who(o)) || (o.email && !opened.get(who(o))!.email))) opened.set(who(o), o)
+  const live = found.filter(o => !o.live?.open || opened.get(who(o)) === o)
   const used = new Set<string>(), out: Offer[] = []
   for (const o of fixed) {
     const plane = findAircraft(o.titleEn || o.title)?.name, twins = live.filter(l => key(l.airline) === key(o.airline) && l.country === o.country && seat(l) === seat(o) && (!plane || !l.live?.plane || l.live.plane === plane))

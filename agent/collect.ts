@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
-import { better, emailsIn, openCall, type Address } from '../lib/contacts'
+import { better, emailsIn, openCall, type Address, type Company } from '../lib/contacts'
 import { directory, lastCollect, listSources, noteSource, prunePostings, saveCompanies, savePostings } from '../lib/db'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
@@ -25,7 +25,9 @@ const CAREERS = /career|\bjobs?\b|employ|vacanc|recruit|work (?:with|for|at) |jo
 const CONTACT = /contact|kontakt|contatt|contato|impressum|imprint|iletisim|контакт|联系|お問い合わせ/i
 
 /** home : la source est l'accueil d'une compagnie, pas sa page de recrutement. */
-type Who = Employer & { home?: boolean; /** Compagnie de l'annuaire, dont on note la page et l'adresse. */ listed?: boolean }
+type Who = Employer & { home?: boolean; /** Compagnie de l'annuaire, dont on note la page et l'adresse. */ listed?: Company }
+/** Ce qu'une lecture apprend sur une compagnie. Les initiales affichées faute de sigle officiel n'y entrent pas : deux compagnies les partagent souvent. */
+export const learned = (c: Company, contact: NonNullable<Result['contact']>): Company => ({ name: c.name, code: c.code, country: c.country, ...contact })
 const known = new Map<string, Employer>()
 const initials = (name: string) => (name.replace(/\b(?:aviation|air|airlines?|the|of|jets?)\b/gi, '').trim() || name).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase()
 const employer = (name: string, country: string): Who => { const o = known.get(plain(name)); return { name, country: country || o?.country || '', code: o?.code || initials(name) } }
@@ -133,7 +135,7 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
   const companies = directory(), homes = new Set<string>(); known.clear(); for (const c of companies) known.set(plain(c.name), c)
   for (const [ats, id, name, country] of fixed as [Ats, string, string, string][]) push({ ats, id }, employer(name, country))
   for (const c of companies) {
-    const who = { name: c.name, code: c.code || initials(c.name), country: c.country, listed: true }
+    const who = { name: c.name, code: c.code || initials(c.name), country: c.country, listed: c }
     if (c.url) push(atsOf(c.url) ?? { ats: 'page', id: c.url }, who)
     if (c.site && (!c.url || !c.email)) { const s: Source = { ats: 'page', id: c.site }; homes.add(keyOf(s)); push(s, { ...who, home: true }) }
   }
@@ -147,7 +149,7 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
       const { s, who } = queue[at++], key = keyOf(s); busy++
       try {
         const r = await within(200_000, readBoard(s, who, browser, today))
-        savePostings(key, who.name, r.offers, r.partial); if (who.listed && r.contact) { saveCompanies([{ name: who.name, code: who.code, country: who.country, ...r.contact }]); if (r.contact.email) report.emails++ }
+        savePostings(key, who.name, r.offers, r.partial); if (who.listed && r.contact) { saveCompanies([learned(who.listed, r.contact)]); if (r.contact.email) report.emails++ }
         if (r.more.length) { const end = queue.splice(at); for (const m of r.more) if (!read.has(keyOf(m))) push(m, who); queue.push(...end) }
         report.offers += r.offers.length; report.found.push({ key, name: who.name, n: r.offers.length })
       } catch (e) { const cause = ((e as Error).cause as { code?: string; message?: string } | undefined), error = `${(e as Error).message}${cause ? ` (${cause.code ?? cause.message})` : ''}`.slice(0, 120); noteSource(key, who.name, 0, error); report.failed++; report.found.push({ key, name: who.name, n: 0, error }) }
