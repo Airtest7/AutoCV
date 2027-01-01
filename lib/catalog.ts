@@ -13,7 +13,9 @@ function single(list: Offer[]): Offer[] {
   const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ''), page = (u: string) => u.toLowerCase().replace(/^https?:\/\/(?:www\.)?/, '').replace(/([/?&=])(?:en|fr|de|es|it|pt|nl|pl)(?:-[a-z]{2})?(?=[/&#]|$)/g, '$1').replace(/(?:lang|locale|language)=[^&#]*/g, '').replace(/[/?&#]+$/, '')
   const seen = new Map<string, number>(), out: Offer[] = [], worth = (o: Offer) => o.criteria.length + (o.live?.sure ? 10 : 0)
   for (const o of list) {
-    const keys = [`t|${key(o.airline)}|${flat(o.titleEn || o.title)}|${flat(o.place ?? '')}|${o.place ? o.country : ''}`, `p|${page(o.url)}|${o.live?.seat ?? ''}`], i = seen.get(keys[0]) ?? [seen.get(keys[1])].find(n => n !== undefined && out[n].url !== o.url)
+    // « Air Exemple » et « flyAir Exemple » sont la même compagnie. Le numéro d'une annonce la suit d'une adresse à l'autre.
+    const ref = o.url.match(/(?<![\d-])\d{6,}(?!\d)/g)?.at(-1), title = flat(o.titleEn || o.title), same = `t|${key(o.airline).replace(/^fly(?=.{5})/, '')}|${title}|${flat(o.place ?? '')}|${o.place ? o.country : ''}`, where = `p|${page(o.url)}|${o.live?.seat ?? ''}`, number = ref && `n|${key(o.airline)}|${ref}|${title}`, keys = [same, where, ...(number ? [number] : [])]
+    const i = seen.get(same) ?? (number ? seen.get(number) : undefined) ?? [seen.get(where)].find(n => n !== undefined && out[n].url !== o.url)
     if (i === undefined) { for (const k of keys) if (!seen.has(k)) seen.set(k, out.length); out.push(o); continue }
     for (const k of keys) if (!seen.has(k)) seen.set(k, i); if (worth(o) > worth(out[i])) out[i] = o
   }

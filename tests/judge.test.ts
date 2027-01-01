@@ -3,9 +3,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { refusal } from '../agent/recheck'
 import { catalog } from '../lib/catalog'
 import { openCall } from '../lib/contacts'
-import { isFactory, isHiring, isSchool, verdict } from '../lib/judge'
+import { isFactory, isHiring, isOpening, isSchool, verdict } from '../lib/judge'
 import { sift, toOffer } from '../lib/posting'
 import type { Offer } from '../lib/types'
 
@@ -55,10 +56,24 @@ test('fausses offres relevées dans le site : aucune ne passe', () => {
   assert.equal(sift({ ...base, title: 'Pilot Careers', titleEn: 'Pilot Careers', url: 'https://x.com/careers/pilots', airline: 'X Air' })?.live?.open, true)
   assert.equal(sift({ ...base, title: 'https://corporate.airfrance.com/fr/pilote-de-ligne', titleEn: 'https://corporate.airfrance.com/fr/pilote-de-ligne', url: 'https://corporate.airfrance.com/fr/pilote-de-ligne', airline: 'Air France' })?.title, 'Pilote de ligne')
 })
+test('une vraie annonce au texte court, ou dans une autre langue, garde sa place', () => {
+  const o = (title: string, url: string, open = false): Offer => ({ id: title, airline: 'X', code: '', title, titleEn: title, url, place: '', country: 'DE', checkedAt: '2027-01-01', status: 'ouverte', criteria: [], documents: ['cv'], live: { seat: 'fo', sure: true, ...(open && { open }) } })
+  const page = (s: string) => `<p>${s}</p>`
+  for (const s of ['First Officer A330. Kapitän, Cockpitcrew und Flugzeug. Werde Teil der Crew. Jetzt bewerben.', 'Flight Instructor, Amravati. 1000 hours on single engine aircraft. Apply now.']) assert.equal(refusal(o('First Officer A330', 'https://x.de/job/4494'), page(s)), null, s)
+  assert.equal(refusal(o('Pilot, open application', 'https://x.net/careers/', true), page('West Air is now hiring caravan pilots for Fresno, Ontario and Oakland.')), null)
+  assert.equal(refusal(o('Pilot, open application', 'https://x.net/people/', true), page('Meet our pilots. They fly all over the world and love it.')), 'ne recrute pas')
+  assert.equal(refusal(o('First Officer', 'https://x.net/fo'), page(SCHOOL)), 'école'); assert.ok(!isOpening(SCHOOL))
+  assert.ok(!isFactory('Officier Pilote de Ligne', 'Offres PNT. Lire la suite.')); assert.ok(isFactory('Pilote de ligne', 'Poste à pourvoir à Cholet.', 'https://europa.eu/eures/portal/jv-se/jv-details/1'))
+  for (const url of ['https://supertaviation.ca/about/pilots-and-instructors/', 'https://www.hop.fr/en/category/pnt/', 'https://x.com/about/our-team/pilots']) assert.equal(verdict({ title: 'Pilots', url, airline: 'X' }), null, url)
+  for (const url of ['https://careers.etihad.com/teams/pilots', 'https://x.com/careers/our-team/pilots', 'https://axol.jp/flypeach/job/category/d9']) assert.ok(verdict({ title: 'Pilots', url, airline: 'X' }), url)
+  assert.equal(sift(o('First Officer A32X, A320-type-rated)', 'https://c.aero/job/show/id/4228'))!.title, 'First Officer A32X, A320-type-rated'); assert.equal(sift(o('erfahrene Co-Piloten/o) in Vollzeit', 'https://g.com/stellenausschreibung/co'))!.title, 'erfahrene Co-Piloten in Vollzeit')
+  assert.equal(sift({ ...o('First Officer, long-haul', 'https://careers.ba.com/job/heathrow/first-officer/1/2'), airline: 'BA CityFlyer' })!.airline, 'British Airways')
+})
 test('une annonce relevée deux fois n’apparaît qu’une fois', () => {
   const at = '2027-01-01', o = (id: string, title: string, url: string, place = '') => ({ id, airline: 'AeroLogic', code: 'BOX', title, titleEn: title, url, place, country: 'DE', checkedAt: at, status: 'ouverte' as const, criteria: [], documents: ['cv' as const], live: { seat: 'fo' as const, sure: true } })
   const ids = catalog([o('1', 'First Officer B777', 'https://a.de/en/jobs/fo'), o('2', 'Erster Offizier B777', 'https://a.de/de/jobs/fo'), o('3', 'First Officer B777', 'https://a.de/other'), o('4', 'First Officer B777', 'https://a.de/lej', 'Leipzig'), o('5', 'First Officer A330', 'https://a.de/en/jobs/fo')], []).map(x => x.id)
   assert.deepEqual(ids, ['1', '4', '5'])
+  const moved = catalog([o('1', 'First Officer', 'https://recruiting.paylocity.com/recruiting/jobs/Details/4334844/NATIONAL', 'USA'), o('2', 'First Officer', 'https://recruiting.paylocity.com/Recruiting/Jobs/Details/4334844', 'US')], []); assert.equal(moved.length, 1)
 })
 test('les pages rangées avant ce tri sont relues une fois, sans perdre celles qui ne répondent pas', async () => {
   process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'tri-'))
@@ -67,6 +82,9 @@ test('les pages rangées avant ce tri sont relues une fois, sans perdre celles q
   const job = `<h1>Pilots</h1><p>${'We are currently hiring pilots for our aircraft fleet. Candidates must hold a CPL and 500 flight hours. Send your CV and cover letter. Salary and benefits package. Full-time, home base Lyon. '.repeat(4)}</p>`
   db.savePostings('s', 's', ['recrute', 'ecole', 'muette', 'partie'].map(id => o(id)).concat(o('datee', false, '2026-12-30')))
   const asked: string[] = [], read = async (url: string) => { asked.push(url); if (url.includes('muette')) throw new Error('bloqué'); return { url, status: url.includes('partie') ? 404 : 200, body: url.includes('ecole') ? `<p>${SCHOOL}</p>`.repeat(2) : job } }
-  assert.deepEqual(await recheckPages(null, { read }), { read: 2, dropped: 2 }); assert.deepEqual(db.listPostings().map(x => x.id).sort(), ['datee', 'muette', 'recrute']); assert.equal(asked.length, 4)
+  assert.deepEqual(await recheckPages(null, { read }), { read: 2, dropped: 2, revived: 0 }); assert.deepEqual(db.listPostings().map(x => x.id).sort(), ['datee', 'muette', 'recrute']); assert.equal(asked.length, 4)
   asked.length = 0; await recheckPages(null, { read }); assert.deepEqual(asked, ['https://muette.example/pilots'])
+  // Une offre retirée à tort par un tri plus ancien revient ; celle d'une école, non.
+  const old = { ...o('tort'), live: { ...o('tort').live!, judged: 1 } }; db.savePostings('t', 't', [old, { ...o('ecole2'), live: { ...o('ecole2').live!, judged: 1 } }]); db.dropPosting('tort'); db.dropPosting('ecole2')
+  assert.equal((await recheckPages(null, { read })).revived, 1); assert.ok(db.listPostings().some(x => x.id === 'tort')); asked.length = 0; await recheckPages(null, { read }); assert.ok(!asked.some(u => /tort|ecole/.test(u)))
 })

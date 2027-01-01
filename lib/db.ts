@@ -134,6 +134,9 @@ export function prunePostings() {
   const gone = db().prepare('UPDATE postings SET gone = 1 WHERE id = ?'), tidy = db().prepare('UPDATE postings SET body = ? WHERE id = ?')
   for (const r of db().prepare('SELECT id, body FROM postings WHERE gone = 0').all() as Row[]) { const o: Offer = JSON.parse(r.body), kept = sift(o); if (!kept) gone.run(r.id); else if (kept !== o) tidy.run(JSON.stringify(kept), r.id) }
 }
+/** Pages écartées par un tri plus ancien que celui-ci : elles ont droit à une seconde lecture. */
+export const secondChance = (judged: number): Offer[] => (db().prepare('SELECT body FROM postings WHERE gone = 1 AND last_seen > ?').all(ago(21)) as Row[]).map(r => JSON.parse(r.body) as Offer).filter(o => (o.live?.judged ?? 0) < judged && sift(o))
+export const revivePosting = (o: Offer) => { db().prepare('UPDATE postings SET gone = 0, body = ? WHERE id = ?').run(JSON.stringify(o), o.id) }
 export const dropPosting = (id: string) => { db().prepare('UPDATE postings SET gone = 1 WHERE id = ?').run(id) }
 export const tidyPosting = (o: Offer) => { db().prepare('UPDATE postings SET body = ? WHERE id = ?').run(JSON.stringify(o), o.id) }
 export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }

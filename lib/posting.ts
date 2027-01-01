@@ -34,6 +34,8 @@ export const offTopic = (url: string) => /cabin-?crew|cabin-?attendant|helico|ca
 export function sift(o: Offer): Offer | null {
   const said = verdict({ title: o.titleEn || o.title, url: o.url, airline: o.airline }); if (!said) return null
   if (o.live?.open) return offTopic(o.url) ? null : o
+  // Le site de British Airways publie aussi les postes de sa filiale, qui les nomme toujours.
+  if (/^https:\/\/careers\.ba\.com\//.test(o.url) && o.airline === 'BA CityFlyer' && !/city ?flyer/i.test(o.titleEn || o.title)) return sift({ ...o, airline: 'British Airways', code: 'BAW' })
   const title = cleanTitle(o.title, o.url), titleEn = o.titleEn && cleanTitle(o.titleEn, o.url)
   if (said === 'rubrique') return offTopic(o.url) ? null : opened(o)
   return !isPilotJob(titleEn || title) ? null : title === o.title && titleEn === o.titleEn ? o : { ...o, title, titleEn }
@@ -202,7 +204,7 @@ const TITLE_NOISE = /\s*[-–|,(]*\s*(?:\(?(?:m\/?w\/?d|m\/?f\/?d|f\/?m\/?d|m\/f
 export function cleanTitle(title: string, url = '') {
   let s = entities(entities(title)); if (/^https?:\/\//.test(s.trim())) s = (url || s).replace(/[?#].*$/, '').replace(/\/$/, '').split('/').at(-1)!.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase())
   s = s.replace(/[»«›‹]|&raquo;/g, ' ').replace(/^\s*\[[A-Z]{2,5}\]\s*/, '').replace(/^(?:job offer|vacancy announcement for|vacancy|offre d'emploi|stellenangebot)\s*[-–:]?\s*/i, '').replace(/^.{2,40} is recruiting pilots? \((.+)\)$/i, '$1').replace(/^recruitment .* for the position of (?=\w)/i, '').replace(/[,;:\s]+$/, '')
-  s = s.replace(/\s*[-–|,]?\s*\(?\bopens? in (?:a )?new (?:tab|window)\b\)?/gi, '').replace(/\s*\(?\b(?:m\/w\/d|w\/m\/d|m\/f\/d|f\/m\/d|m\/f\/x|m\/w\/x|x\/f\/m|all genders)\b\)?/gi, '').replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
+  s = s.replace(/\s*[-–|,]?\s*\(?\bopens? in (?:a )?new (?:tab|window)\b\)?/gi, '').replace(/\s*\(?\b(?:m\/w\/d|w\/m\/d|m\/f\/d|f\/m\/d|m\/f\/x|m\/w\/x|x\/f\/m|all genders)(?:\/[a-z])?\b\)?/gi, '').replace(/(?<=\p{L})\/[a-z]\)/u, '').replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); if (!s.includes('(')) s = s.replace(/\)/g, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
 const iso = (s?: string) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : undefined }
 const hash = (s: string) => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 33) ^ c } return (a >>> 0).toString(36) + (b >>> 0).toString(36) }
 
@@ -213,7 +215,7 @@ export function toOffer(raw: Raw, who: Employer, today: string): Offer | null {
   const said = verdict({ title, url: raw.url, airline: who.name }); if (!said) return null
   const body = plainText(raw.text); if (/\bhelicopter (?:pilot|rating|hours)/.test(low(body)) && !/fixed[- ]wing|aeroplane|airplane/.test(low(body))) return null
   // Le texte tranche : une école vend une formation, une usine cherche un pilote de ligne de production.
-  if (isFactory(title, body) || (!raw.posted && !BOARD.test(raw.url) && isSchool(body))) return null
+  if (isFactory(title, body, raw.url) || (!raw.posted && !BOARD.test(raw.url) && isSchool(body))) return null
   const place = entities((raw.place ?? '').replace(/,\s*,/g, ',')).replace(/\s+/g, ' ').trim().slice(0, 80), country = (raw.country?.length === 2 ? raw.country.toUpperCase() : countryOf(raw.country ?? '')) || countryOf(place) || who.country || countryOf(title)
   const { criteria, sure, guess } = readCriteria(title, body, country), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
   const offer: Offer = {
