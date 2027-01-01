@@ -6,6 +6,7 @@ import { collectIfDue } from './collect'
 import { processJob } from './process'
 import { propose } from './propose'
 import { readPiece } from './read'
+import { recheckPages } from './recheck'
 
 const loadEnv = () => { if (existsSync('.env.local')) process.loadEnvFile('.env.local') }
 loadEnv()
@@ -23,6 +24,7 @@ if (existsSync('releve/releve.json')) { const n = importRecord(JSON.parse(readFi
 prunePostings()
 rereadHours(HOURS_READ)
 console.log('Agent prêt')
+if (process.env.COLLECT !== '0') void recheckPages(browser, { log: console.log }).then(r => r.read && console.log(`${r.read} pages relues, ${r.dropped} retirées`))
 while (running && browser.isConnected()) {
   collectIfDue(browser)
   // Une candidature qui attend le candidat libère sa place : les autres avancent.

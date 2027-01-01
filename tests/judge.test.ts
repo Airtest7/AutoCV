@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { catalog } from '../lib/catalog'
 import { openCall } from '../lib/contacts'
 import { isFactory, isHiring, isSchool, verdict } from '../lib/judge'
 import { sift, toOffer } from '../lib/posting'
+import type { Offer } from '../lib/types'
 
 const SCHOOL = `PRIVATE PILOT LICENSE
 Our PPL training is designed to be flexible, allowing students to progress at their own pace. Students who can commit to 4 lessons per week may complete the course in 10 weeks.
@@ -55,4 +59,14 @@ test('une annonce relevée deux fois n’apparaît qu’une fois', () => {
   const at = '2027-01-01', o = (id: string, title: string, url: string, place = '') => ({ id, airline: 'AeroLogic', code: 'BOX', title, titleEn: title, url, place, country: 'DE', checkedAt: at, status: 'ouverte' as const, criteria: [], documents: ['cv' as const], live: { seat: 'fo' as const, sure: true } })
   const ids = catalog([o('1', 'First Officer B777', 'https://a.de/en/jobs/fo'), o('2', 'Erster Offizier B777', 'https://a.de/de/jobs/fo'), o('3', 'First Officer B777', 'https://a.de/other'), o('4', 'First Officer B777', 'https://a.de/lej', 'Leipzig'), o('5', 'First Officer A330', 'https://a.de/en/jobs/fo')], []).map(x => x.id)
   assert.deepEqual(ids, ['1', '4', '5'])
+})
+test('les pages rangées avant ce tri sont relues une fois, sans perdre celles qui ne répondent pas', async () => {
+  process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'tri-'))
+  const db = await import('../lib/db'), { recheckPages } = await import('../agent/recheck')
+  const o = (id: string, open = true, posted?: string): Offer => ({ id, code: '', airline: `Air ${id}`, title: 'Pilote, candidature ouverte', titleEn: 'Pilot, open application', place: '', country: 'FR', url: `https://${id}.example/pilots`, checkedAt: '2027-01-01', status: 'ouverte', documents: ['cv'], criteria: [], live: { seat: 'pilot', sure: false, open, ...(posted && { posted }) } })
+  const job = `<h1>Pilots</h1><p>${'We are currently hiring pilots for our aircraft fleet. Candidates must hold a CPL and 500 flight hours. Send your CV and cover letter. Salary and benefits package. Full-time, home base Lyon. '.repeat(4)}</p>`
+  db.savePostings('s', 's', ['recrute', 'ecole', 'muette', 'partie'].map(id => o(id)).concat(o('datee', false, '2026-12-30')))
+  const asked: string[] = [], read = async (url: string) => { asked.push(url); if (url.includes('muette')) throw new Error('bloqué'); return { url, status: url.includes('partie') ? 404 : 200, body: url.includes('ecole') ? `<p>${SCHOOL}</p>`.repeat(2) : job } }
+  assert.deepEqual(await recheckPages(null, { read }), { read: 2, dropped: 2 }); assert.deepEqual(db.listPostings().map(x => x.id).sort(), ['datee', 'muette', 'recrute']); assert.equal(asked.length, 4)
+  asked.length = 0; await recheckPages(null, { read }); assert.deepEqual(asked, ['https://muette.example/pilots'])
 })

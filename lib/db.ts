@@ -77,8 +77,11 @@ export function claimRead(): ReadJob | null {
 }
 /** Relit une fois les pièces dont les heures ont été lues par une version précédente. Une lecture par l'IA, ou déjà vérifiée par le candidat, reste. */
 export function rereadHours(version: number) {
-  for (const r of db().prepare("SELECT d.id, d.user_id, d.info, d.filename FROM documents d JOIN reads r ON r.doc_id = d.id WHERE d.kind IN ('cv','carnet','heures') AND d.offer_id IS NULL AND d.made = 0 AND r.status = 'done' AND r.mode != 'ai'").all() as Row[]) {
-    if (((r.info ? JSON.parse(r.info) : {}) as DocInfo).v === version || !Object.values(getProfile(r.user_id).sources).some(s => s.name === r.filename)) continue
+  for (const r of db().prepare("SELECT d.id, d.user_id, d.kind, d.info, d.filename FROM documents d JOIN reads r ON r.doc_id = d.id WHERE d.kind IN ('cv','carnet','heures') AND d.offer_id IS NULL AND d.made = 0 AND r.status = 'done' AND r.mode != 'ai'").all() as Row[]) {
+    if (((r.info ? JSON.parse(r.info) : {}) as DocInfo).v === version) continue
+    // Le contenu lu dans ce CV l'a été par l'ancienne version : il est relu aussi. Un CV modifié ici n'est pas touché.
+    if (r.kind === 'cv' && !listDocs(r.user_id).some(d => d.made && !d.offerId && d.kind === 'cv')) saveCv(r.user_id, '', null)
+    if (!Object.values(getProfile(r.user_id).sources).some(s => s.name === r.filename)) continue
     requestRead(r.user_id, r.id, 'local')
   }
 }
@@ -131,6 +134,8 @@ export function prunePostings() {
   const gone = db().prepare('UPDATE postings SET gone = 1 WHERE id = ?'), tidy = db().prepare('UPDATE postings SET body = ? WHERE id = ?')
   for (const r of db().prepare('SELECT id, body FROM postings WHERE gone = 0').all() as Row[]) { const o: Offer = JSON.parse(r.body), kept = sift(o); if (!kept) gone.run(r.id); else if (kept !== o) tidy.run(JSON.stringify(kept), r.id) }
 }
+export const dropPosting = (id: string) => { db().prepare('UPDATE postings SET gone = 1 WHERE id = ?').run(id) }
+export const tidyPosting = (o: Offer) => { db().prepare('UPDATE postings SET body = ? WHERE id = ?').run(JSON.stringify(o), o.id) }
 export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }
 export const listSources = () => (db().prepare('SELECT * FROM sources ORDER BY found DESC, name').all() as Row[]).map(r => ({ key: r.key as string, name: r.name as string, at: r.checked_at as string, found: r.found as number, error: r.error as string | null }))
 // Annuaire des compagnies, complété par l'agent : listes officielles, puis site, page de recrutement et adresse relevés sur place.

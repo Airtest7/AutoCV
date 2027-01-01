@@ -19,6 +19,8 @@ const HIRES = [
 const AVIA = [/\bavions?\b|\baircraft\b|\b(?:aero|air)planes?\b|aeronefs?|flugzeug|aeromobil|aviones?/, /\batp?l\b|\bcpl\b|\bmpl\b|\batp\b|licence (?:de )?(?:pilote|vol)|commercial pilot|flight crew licen|fcl\b/, /flight (?:hours|time|deck|crew|operations)|heures de vol|flying hours|flugstunden|cockpit|equipage/, /\beasa\b|\bfaa\b|\bcaa\b|\bdgac\b|transport canada|part 1(?:35|21)|\bicao\b|\boaci\b/, /airlines?\b|compagnie aerienne|aviation|airport|aeroport|aerien|fluggesellschaft|luftfahrt/, /type.?rat|qualification de type|\bifr\b|instrument rating|multi.?engine|\bmcc\b|medical class|classe? 1|class 1/]
 const FACTORY = [/conditionnement|emballage|palett|packaging line/, /agro-?alimentaire|laiterie|laitier|abattoir|haccp|\bufs\b/, /\b[235] ?x ?8\b|travail poste|en equipes? (?:successives|alternees)|travail de nuit/, /\busine\b|site de production|atelier|lignes? de (?:production|fabrication|conditionnement)|chaine de production|production industrielle/, /\binterim\b|interimaire|mission de \d/, /reglages? (?:de la |des )?machines?|conduite de (?:la )?ligne|premier niveau|changements? de format|bac pro|\bcap\b.*(?:conduc|maintenance)/]
 
+/** À augmenter quand le tri sur le texte change : les pages déjà rangées sont alors relues une fois. */
+export const JUDGED = 1
 /** La page propose-t-elle un emploi ? Une école et un employeur n'écrivent pas les mêmes mots. */
 export function isHiring(text: string): boolean { const t = low(text), hire = count(t, HIRES), teach = count(t, TEACHES); return teach < 3 ? hire >= 2 : hire >= 4 && hire > teach }
 /** Trois signes d'école ou plus, et trop peu de signes d'employeur. */

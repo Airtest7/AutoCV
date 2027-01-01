@@ -115,7 +115,7 @@ export type Offer = {
   /** Opérateur ajouté par le candidat lui-même. */
   own?: boolean
   /** Annonce trouvée en ligne par le collecteur. « sure » : elle donne assez de critères pour la comparer au profil. « guess » : seuil d'heures supposé. */
-  live?: { seat: 'fo' | 'captain' | 'cadet' | 'instructor' | 'pilot'; posted?: string; sure: boolean; guess?: boolean; plane?: string; /** Critères vérifiés à la main. */ checked?: boolean; /** Page qui recrute en continu, sans annonce datée. */ open?: boolean }
+  live?: { seat: 'fo' | 'captain' | 'cadet' | 'instructor' | 'pilot'; posted?: string; sure: boolean; guess?: boolean; plane?: string; /** Critères vérifiés à la main. */ checked?: boolean; /** Page qui recrute en continu, sans annonce datée. */ open?: boolean; /** Version du tri qui a relu cette page. */ judged?: number }
 }
 
 /** drafted : l'e-mail attend dans les brouillons du candidat, qui l'envoie lui-même. */

@@ -2,7 +2,7 @@ import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
 import { better, emailsIn, openCall, rootOf, type Address, type Company } from '../lib/contacts'
 import { directory, lastCollect, listSources, noteSource, prunePostings, saveCompanies, savePostings } from '../lib/db'
-import { isHiring } from '../lib/judge'
+import { JUDGED, isHiring } from '../lib/judge'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
 import type { Offer } from '../lib/types'
@@ -123,7 +123,7 @@ export async function readPage(start: string, who: Who, browser: Browser | null,
   // Pas d'annonce datée, mais une page qui recrute des pilotes en continu : c'est une offre aussi.
   const call = !offers.length && calls.at(-1), named = call ? [...call.body.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/gi)].map(m => plainText(m[1]).replace(/\n/g, ' ')).find(h => h.length < 90 && PRECISE.test(h) && isPilotJob(h) && !TALK.test(h)) : undefined, to = call ? emailsIn(call.body, call.url).find(m => m.ask === 0) : undefined, o = call && toOffer({ title: named ?? 'Pilot, open application', url: call.url, text: call.body }, who, today)
   if (o) offers.push({ ...o, country: who.country || o.country, ...(!named && { title: 'Pilote, candidature ouverte', live: { ...o.live!, seat: 'pilot' as const, open: true } }), ...(to && { email: to.email }) })
-  return { offers: merge(offers), more: [...more.values()], partial: partial as boolean, contact: { ...(careers[0] && { url: careers[0].url }), ...(mails[0] && { email: mails[0].email, ask: mails[0].ask }) } }
+  return { offers: merge(offers).map(o => ({ ...o, live: { ...o.live!, judged: JUDGED } })), more: [...more.values()], partial: partial as boolean, contact: { ...(careers[0] && { url: careers[0].url }), ...(mails[0] && { email: mails[0].email, ask: mails[0].ask }) } }
 }
 
 // Une annonce change vite, l'accueil d'une compagnie presque jamais : il n'est relu qu'une fois par semaine.

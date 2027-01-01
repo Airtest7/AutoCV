@@ -34,4 +34,8 @@ test('une pièce lue par une version précédente est relue une fois', async () 
   const text = 'Total time 205 h\nNight landings 120\nPIC 70 h'; learn(u, db.listDocs(u)[0], 'carnet', text, textLines(text), false); db.finishRead(id, 'done', 1)
   const p = db.getProfile(u); assert.equal(p.extras.night, undefined); assert.equal(p.picHours, 70); assert.ok(db.listDocs(u)[0].info!.notes!.length >= 2)
   db.rereadHours(HOURS_READ); assert.equal(db.getReads(u)[id].status, 'done')
+  // Le contenu d'un CV déjà lu est refait, sauf si le candidat l'a modifié dans le site.
+  const old = { headline: 'Ancienne lecture', summary: '', sections: [] }, cv = db.addDoc(u, { kind: 'cv', filename: 'cv.pdf', mime: 'application/pdf' }, Buffer.from('x')); db.requestRead(u, cv, 'local'); db.finishRead(cv, 'done', 1)
+  db.saveCv(u, '', old); db.rereadHours(HOURS_READ); assert.equal(db.getCvs(u)[''], undefined)
+  db.addDoc(u, { kind: 'cv', filename: 'CV.pdf', mime: 'application/pdf', made: true }, Buffer.from('x')); db.saveCv(u, '', old); db.rereadHours(HOURS_READ); assert.equal(db.getCvs(u)[''].headline, 'Ancienne lecture')
 })
