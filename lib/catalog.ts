@@ -1,4 +1,4 @@
-import { listPostings } from './db'
+import { directory, listPostings } from './db'
 import { check, evaluate, METRIC, languageName } from './eligibility'
 import { fr, type T } from './i18n'
 import { OFFERS } from './offers'
@@ -19,6 +19,8 @@ function single(list: Offer[]): Offer[] {
   }
   return out
 }
+/** Toutes les compagnies connues, pour repérer celle que vise un CV. */
+export const airlineNames = () => [...new Set([...catalog().map(o => o.airline), ...directory().map(c => c.name)])]
 export const seat = (o: Offer): Seat => o.live?.seat ?? seatOf(o.titleEn || o.title)
 /** Toutes les offres : celles dont les critères ont été relevés à la main, et les annonces trouvées en ligne. Le même poste n'apparaît qu'une fois. */
 export function catalog(found = listPostings(), fixed = OFFERS): Offer[] {

@@ -18,7 +18,8 @@ const SPOKEN: Record<string, string> = { en: 'anglais|english', fr: 'francais|fr
 /** Compagnie que la présentation dit vouloir rejoindre. « Stage chez X » est un fait du parcours : il reste. */
 export function aimed(summary: string, names: string[]): { name: string; found: string } | null {
   const goals = summary.split(/(?<=[.!?])\s+|\n/).filter(s => /rejoindre|integrer|postul|candidat|reve|objectif|souhait|souhaite|devenir|au sein|join|obtain|seeking|apply|objective|dream|looking for|position (?:with|at)|career (?:with|at)|become/.test(low(s))); if (!goals.length) return null
-  for (const name of names) if (name.length > 4) { const r = new RegExp(`(?<![\\p{L}\\d])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\p{L}\\d])`, 'iu'); for (const g of goals) { const found = g.match(r)?.[0]; if (found) return { name, found } } }
+  // Le nom le plus long d'abord, avec ses majuscules, et jamais en début de phrase : certaines compagnies portent un nom commun.
+  for (const name of names.filter(n => n.length > 4 && summary.includes(n.split(' ')[0])).sort((a, b) => b.length - a.length)) { const r = new RegExp(`(?<=.)(?<![\\p{L}\\d])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\p{L}\\d])`, 'u'); for (const g of goals) { const found = g.match(r)?.[0]; if (found) return { name, found } } }
   return null
 }
 
@@ -61,10 +62,14 @@ export function suggest(offer: Offer, raw: Profile, cv: Cv, names: string[] = []
   }
   for (const [k] of what) reason(k, t(`${offer.airline} le demande, tu l’as, et ton CV ne le dit pas.`, `${offer.airline} asks for it, you have it, and your resume does not say so.`))
   const said = (k: number | From) => [...(why.get(k) ?? [])].join(' ')
+  // Le total écrit dans le titre ou la présentation vieillit aussi.
+  const aged = (x: string) => { const n = readHoursOf(textLines(x)).notes.find(n => n.path === 'totalHours')?.n, now = raw.totalHours ?? 0, at = n && now > n ? findNumber(x, n) : null; return at ? { text: x.slice(0, at[0]) + num(now, l) + x.slice(at[1]), why: t(`Ton profil indique ${t.n(now)} h, ton CV en est resté à ${t.n(n!)} h.`, `Your profile says ${t.n(now)} h, your resume still says ${t.n(n!)} h.`) } : null }
   if (!/\b(?:cpl|atpl?|mpl)\b|commercial|airline transport/i.test(cv.headline)) { const h = headline(raw, l); if (h && h !== cv.headline) edits.push({ id: 'titre', at: 'headline', text: h, why: t('Ta licence et tes qualifications se lisent dès la première ligne.', 'Your licence and ratings show in the very first line.') }) }
+  else { const old = aged(cv.headline); if (old) edits.push({ id: 'titre', at: 'headline', ...old }) }
   // Le nom d'une autre compagnie dans la présentation : la candidature est perdue d'avance.
   const aim = aimed(cv.summary, names.filter(n => low(n) !== low(offer.airline) && !low(offer.airline).includes(low(n))))
-  if (aim) edits.push({ id: 'presentation', at: 'summary', text: cv.summary.replace(aim.found, offer.airline), why: t(`Ta présentation vise ${aim.name}, pas ${offer.airline}.`, `Your summary targets ${aim.name}, not ${offer.airline}.`) })
+  const old = aged(cv.summary), intro = old?.text ?? cv.summary
+  if (aim || old) edits.push({ id: 'presentation', at: 'summary', text: aim ? intro.replace(aim.found, offer.airline) : intro, why: [aim && t(`Ta présentation vise ${aim.name}, pas ${offer.airline}.`, `Your summary targets ${aim.name}, not ${offer.airline}.`).replace(/([!?.])\.$/, '$1'), old?.why].filter(Boolean).join(' ') })
   for (const [i, b] of body) if (b !== cv.sections[i].body) edits.push({ id: `s${i}`, at: 'section', i, title: cv.sections[i].title, text: b, why: said(i) })
   for (const [from, lines] of fresh) edits.push({ id: `n-${from}`, at: 'new', title: made[from]?.title ?? (l === 'fr' ? 'Informations' : 'Other information'), text: lines.join('\n'), why: said(from) })
   // Le tri se fait d'abord sur les licences et les heures : elles passent avant le reste.

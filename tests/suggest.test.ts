@@ -30,6 +30,10 @@ test('des heures lues dans ce même CV ne sont pas proposées en remplacement, e
   assert.deepEqual(lineDiff('a\nb\nc', 'a\nx\nc').map(d => d.k + d.s), ['=a', '-b', '+x', '=c'])
 })
 
+test('le total vieilli est corrigé jusque dans le titre et la présentation', () => {
+  const s = suggest(offer, p, { ...cv, headline: 'Copilote CPL(A) IR/ME, 205 h de vol', summary: 'Pilote avec 205 h de vol, sérieux.' }), by = (id: string) => s.edits.find(e => e.id === id)?.text
+  assert.equal(by('titre'), 'Copilote CPL(A) IR/ME, 230 h de vol'); assert.equal(by('presentation'), 'Pilote avec 230 h de vol, sérieux.')
+})
 test('une compagnie du parcours n’est pas prise pour la compagnie visée', () => {
   assert.equal(aimed('Copilote, deux étés en escale chez Air Exemple. Je cherche un premier poste.', ['Air Exemple']), null)
   assert.deepEqual(aimed('To obtain a First Officer position with SkyWest Airlines.', ['Autre', 'SkyWest Airlines']), { name: 'SkyWest Airlines', found: 'SkyWest Airlines' })

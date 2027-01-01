@@ -21,7 +21,7 @@ import { learn, letterLanguage, newCv, rejoin } from '../lib/intake'
 import { LEARNED } from '../lib/read'
 import { groupPages, recognize } from '../lib/recognize'
 import { iso, pdfPages, sniff } from '../lib/extract'
-import { catalog } from '../lib/catalog'
+import { airlineNames, catalog } from '../lib/catalog'
 import { generalCv } from '../lib/general-cv'
 import { getLang, getT } from '../lib/lang'
 import { live } from '../lib/make'
@@ -223,7 +223,7 @@ export async function askTailoring(offerIds: string[]) {
 /** Modifications proposées par le site, sans IA. Renvoie faux si le CV dit déjà tout ce que l'offre demande. */
 export async function suggestFor(offerId: string): Promise<boolean> {
   const u = await requireUser(), offer = offerFor(u.id, offerId), cvs = getCvs(u.id), base = cvs[offerId] ?? await generalCv(u.id), p = getProfile(u.id); if (!offer || !base) return false
-  const found = suggest(offer, p, live(base, p), [...new Set(catalog().map(o => o.airline))], await getT()); if (!found.edits.length && !found.note) return false
+  const found = suggest(offer, p, live(base, p), airlineNames(), await getT()); if (!found.edits.length && !found.note) return false
   saveProposal(u.id, offerId, found); revalidatePath('/', 'layout'); return true
 }
 /** Le candidat garde les modifications qu'il a prises. Ce qu'il a refusé ne change rien : sans CV ou sans lettre, sa version actuelle reste. */
