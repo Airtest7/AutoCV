@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readPage } from '../agent/collect'
+import type { Get } from '../lib/ats'
+import { companyKey, emailsIn, guesses, isHome, mergeCompanies, openCall } from '../lib/contacts'
+import { brand, caa, cato, faa, tco, wikidata } from '../lib/lists'
+
+const page = (body: string, title = '') => `<html><head><title>${title}</title></head><body>${body}</body></html>`
+test('noms des listes officielles', () => {
+  assert.equal(brand('KENMORE AIR HARBOR, LLC'), 'Kenmore Air Harbor'); assert.equal(brand('SUMMIT AVIATION INC DBA BOZEMAN CHARTER'), 'Bozeman Charter'); assert.equal(brand('0869234 B.C. LTD. (DBA Streak Air)'), 'Streak Air')
+  assert.equal(brand('2 EXCEL AVIATION LIMITED'), '2 Excel Aviation'); assert.equal(brand('NHV GROUP S.A.'), 'NHV Group'); assert.equal(brand('Binter Canarias, S.A.'), 'Binter Canarias')
+})
+test('listes FAA, CAA, EASA et Canada', () => {
+  assert.deepEqual(faa([['Part 135'], ['Air Operator Name', 'Registration', 'Aircraft Make/Model/Series'], ['ACME AIR LLC', 'N1', 'CE-208B'], ['ACME AIR LLC', 'N2', 'PC-12'], ['ROTOR CO INC', 'N3', 'BHT-407'], ['SKY HELICOPTERS INC', 'N4', 'CE-172']]), [{ name: 'Acme Air', country: 'US' }])
+  assert.deepEqual(caa([['ACROPOLIS AVIATION LIMITED', 'N/A', 'www.acropolis-aviation.com', 'AIRBUS A320-200', '2363'], ['ALPHA HELI LIMITED', 'N/A', 'N/A', 'ROBINSON R44', '12']]), [{ name: 'Acropolis Aviation', country: 'GB', site: 'https://www.acropolis-aviation.com' }])
+  assert.deepEqual(tco([['Algeria', 'AIR ALGERIE', 'n/a', 'TA/001/1998', 'DZA-0001'], ['Japan ALL NIPPON AIRWAYS Co., Ltd. ALL NIPPON AIRWAYS Co., Ltd. KOKUKUJI 1194 JPN-0003'], ['en-tête']]).map(x => `${x.name}|${x.country}`), ['Air Algerie|DZ', 'All Nippon Airways|JP'])
+  assert.deepEqual(cato([['675 1590877 Alberta Inc dba NorthStar Tours initial Calgary, Alberta 1/5/2017']]), [{ name: 'NorthStar Tours', country: 'CA' }])
+  assert.deepEqual(wikidata(JSON.stringify({ results: { bindings: [{ itemLabel: { value: 'Aegean Airlines' }, icao: { value: 'AEE' }, cc: { value: 'GR' }, site: { value: 'http://aegeanair.com' } }, { itemLabel: { value: 'Q123' }, site: { value: 'https://x.y' } }] } })), [{ name: 'Aegean Airlines', country: 'GR', site: 'https://aegeanair.com', code: 'AEE' }])
+})
+test('adresses : le recrutement d’abord, jamais une personne ni une adresse d’assistance', () => {
+  const at = 'https://www.exemple-air.com/careers'
+  const html = page('<p>Send your CV to <a href="mailto:pilotjobs@exemple-air.com">pilotjobs@exemple-air.com</a></p><p>jean.dupont@exemple-air.com</p><p>Info: info@exemple-air.com</p><p>If you need an accommodation because of a disability, write to hr@exemple-air.com</p><p>press@exemple-air.com sales@exemple-air.com</p>')
+  assert.deepEqual(emailsIn(html, at), [{ email: 'pilotjobs@exemple-air.com', ask: 0 }, { email: 'info@exemple-air.com', ask: 2 }])
+  assert.deepEqual(emailsIn(page('<p>Questions? careers@exemple-air.com</p>'), at), [{ email: 'careers@exemple-air.com', ask: 1 }])
+  assert.deepEqual(emailsIn(page('<p>contact@agence-web.com</p><a href="mailto:recrutement@groupe.fr">Postuler</a>'), at), [{ email: 'recrutement@groupe.fr', ask: 0 }])
+})
+const AEGEAN = page('<h1>Pilots</h1><p>Our pilots fly the Airbus A320 family. We are looking for First Officers. Pilots join our team in Athens.</p><ul><li>Valid EASA CPL licence with MEIR</li><li>ATPL theory</li><li>MCC</li><li>Class 1 medical</li><li>English level 4</li><li>Minimum 200 hours total flight time</li></ul><p>To apply, submit your application form online. Our pilots enjoy a modern fleet and many benefits across the network.</p>', 'Pilots')
+test('page qui recrute des pilotes en continu', () => {
+  assert.equal(openCall(AEGEAN, 'https://a.com/careers/pilots'), 'ouvert'); assert.equal(openCall(AEGEAN.replace('We are looking', 'Applications are currently closed. We were looking'), 'https://a.com/careers/pilots'), 'ferme')
+  assert.equal(openCall(page('<h1>Careers</h1><p>Cabin crew and ground staff. Apply now.</p>'.repeat(20)), 'https://a.com/careers'), null)
+})
+test('site d’une compagnie : de l’accueil à la page pilote, avec l’adresse', async () => {
+  const site: Record<string, string> = {
+    'https://www.aegean.test/': page('<a href="/en/about">About</a><a href="/en/careers">Careers</a><a href="/en/contact">Contact us</a>' + 'Welcome on board. '.repeat(30)),
+    'https://www.aegean.test/en/careers': page('<a href="/en/careers/cabin">Cabin crew</a><a href="/en/careers/pilots">Pilots</a>' + 'Work with us in Athens. '.repeat(80)),
+    'https://www.aegean.test/en/careers/pilots': AEGEAN, 'https://www.aegean.test/en/contact': page('<p>info@aegean.test</p>' + 'Call us any time. '.repeat(20)),
+  }
+  const read: Get = async url => ({ status: site[url] ? 200 : 404, url, body: site[url] ?? '' })
+  const r = await readPage('https://www.aegean.test/', { name: 'Aegean', code: 'AEE', country: 'GR', home: true }, null, '2027-01-01', read)
+  assert.deepEqual(r.contact, { url: 'https://www.aegean.test/en/careers/pilots', email: 'info@aegean.test', ask: 2 })
+  assert.equal(r.offers.length, 1); assert.equal(r.offers[0].title, 'Pilote, candidature ouverte'); assert.ok(r.offers[0].live!.open && r.offers[0].live!.sure); assert.ok(r.offers[0].criteria.some(c => c.t === 'hours' && c.min === 200)); assert.equal(r.offers[0].email, undefined)
+})
+test('annuaire : adresses probables, vérification et fusion sans doublon', () => {
+  assert.deepEqual(guesses('Kenmore Air', 'US').slice(0, 2), ['kenmoreair.com', 'kenmoreair.aero']); assert.ok(guesses('Loganair', 'GB').includes('loganair.co.uk'))
+  assert.ok(isHome(page('Kenmore Air flights, charters and our aircraft fleet of seaplanes', 'Kenmore Air'), 'Kenmore Air')); assert.ok(!isHome(page('This domain is for sale: aviation aircraft flights charter kenmore'), 'Kenmore Air')); assert.ok(!isHome(page('Kenmore washing machines'), 'Kenmore Air'))
+  const all = mergeCompanies([{ name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs' }], [{ name: 'Aegean', code: '', country: 'GR', site: 'https://a.test/' }, { name: 'Autre nom', code: 'AEE', country: 'GR', email: 'hr@a.test', ask: 0 }, { name: 'Nouvelle', code: '', country: 'FR' }])
+  assert.equal(all.length, 2); assert.deepEqual(all[0], { name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs', site: 'https://a.test/', email: 'hr@a.test', ask: 0 }); assert.equal(companyKey(all[0]), 'aegean|GR')
+})

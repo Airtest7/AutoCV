@@ -2,7 +2,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import collected from './collected.json'
+import operators from './operators.json'
+import { companyKey, mergeCompanies, type Company } from './contacts'
 import { dataDir, decrypt, encrypt, sitePassword } from './crypto'
 import type { Cv } from './cv'
 import { countryName } from './geo'
@@ -37,18 +38,13 @@ export function db() {
     CREATE TABLE IF NOT EXISTS sent (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, body BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT, airline TEXT NOT NULL, code TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, stage TEXT NOT NULL, next TEXT NOT NULL DEFAULT '', note BLOB NOT NULL, sent_on TEXT NOT NULL, history TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS postings (id TEXT PRIMARY KEY, source TEXT NOT NULL, body TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS companies (key TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sources (key TEXT PRIMARY KEY, name TEXT NOT NULL, checked_at TEXT NOT NULL, found INTEGER NOT NULL, error TEXT);
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
   // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
   // « lang » dit à qui va une lettre déposée en fichier : compagnies françaises, autres, ou les deux si on ne sait pas.
   for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT']) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
-  // À la première ouverture, le site montre les annonces du dernier relevé livré avec le code, en attendant le sien.
-  const { at, offers } = collected as unknown as { at: string; offers: Offer[] }
-  if (offers.length && !(handle.prepare('SELECT 1 FROM postings LIMIT 1').get())) {
-    const put = handle.prepare('INSERT OR IGNORE INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?)')
-    handle.exec('BEGIN'); for (const o of offers) put.run(o.id, 'releve', JSON.stringify(o), at, at); handle.exec('COMMIT')
-  }
   return handle
 }
 const now = () => new Date().toISOString()
@@ -99,6 +95,8 @@ const DAY = 86_400_000, ago = (days: number) => new Date(Date.now() - days * DAY
 function postingById(id: string): Offer | undefined { const r = db().prepare('SELECT body, gone FROM postings WHERE id = ?').get(id) as Row | undefined; return r && { ...JSON.parse(r.body), ...(r.gone && { status: 'fermee' }) } }
 /** Annonces en ligne. Au-delà de trois semaines sans avoir été revue, une annonce n'est plus proposée. */
 export const listPostings = (): Offer[] => (db().prepare('SELECT body FROM postings WHERE gone = 0 AND last_seen > ? ORDER BY first_seen DESC, rowid').all(ago(21)) as Row[]).map(r => JSON.parse(r.body))
+/** Les mêmes, avec leur source, pour les emporter sur une autre installation. */
+export const exportPostings = () => (db().prepare('SELECT source, body FROM postings WHERE gone = 0 AND last_seen > ?').all(ago(21)) as Row[]).map(r => ({ source: r.source as string, offer: JSON.parse(r.body) as Offer }))
 /** Range ce qu'une source vient de donner. Ce qu'elle ne montre plus est retiré des offres. */
 export function savePostings(source: string, name: string, offers: Offer[], at = now()) {
   const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET source = excluded.source, body = excluded.body, last_seen = excluded.last_seen, gone = 0')
@@ -111,10 +109,27 @@ export function savePostings(source: string, name: string, offers: Offer[], at =
 }
 export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }
 export const listSources = () => (db().prepare('SELECT * FROM sources ORDER BY found DESC, name').all() as Row[]).map(r => ({ key: r.key as string, name: r.name as string, at: r.checked_at as string, found: r.found as number, error: r.error as string | null }))
-/** Après un passage complet, le relevé livré avec le code a fait son temps. */
-export const dropSeed = () => { db().prepare("UPDATE postings SET gone = 1 WHERE source = 'releve'").run() }
+// Annuaire des compagnies, complété par l'agent : listes officielles, puis site, page de recrutement et adresse relevés sur place.
+const FIXED: Company[] = (operators as [string, string, string, string?, string?, (0 | 1)?][]).map(([name, code, country, url, email, ask]) => ({ name, code, country, ...(url && { url }), ...(email && { email, ask: ask ?? 0 }) }))
+export const savedCompanies = (): Company[] => (db().prepare('SELECT body FROM companies ORDER BY rowid').all() as Row[]).map(r => JSON.parse(r.body))
+export const directory = (): Company[] => mergeCompanies(FIXED, savedCompanies())
+/** Ajoute ce qu'on vient d'apprendre sur une compagnie. Une valeur vide n'efface rien. */
+export function saveCompanies(list: Company[]) {
+  const get = db().prepare('SELECT body FROM companies WHERE key = ?'), put = db().prepare('INSERT INTO companies VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at')
+  db().exec('BEGIN')
+  try { for (const c of list) { const k = companyKey(c), old = get.get(k) as Row | undefined, known = Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined && v !== '')); put.run(k, JSON.stringify({ code: '', ...(old ? JSON.parse(old.body) : {}), ...known }), now()) } db().exec('COMMIT') } catch (e) { db().exec('ROLLBACK'); throw e }
+}
+/** Relevé fait sur une autre base : annonces et compagnies, rangées comme si l'agent venait de les trouver. */
+export function importRecord(r: { at: string; postings: { source: string; offer: Offer }[]; companies: Company[]; sources: { key: string; name: string; at: string; found: number; error: string | null }[] }) {
+  const done = db().prepare("SELECT checked_at FROM sources WHERE key = 'releve'").get() as Row | undefined; if (done && done.checked_at >= r.at) return 0
+  saveCompanies(r.companies)
+  const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body, last_seen = excluded.last_seen, gone = 0')
+  db().exec('BEGIN'); for (const { source, offer } of r.postings) put.run(offer.id, source, JSON.stringify(offer), r.at, r.at); db().exec('COMMIT')
+  for (const s of r.sources) noteSource(s.key, s.name, s.found, s.error, s.at)
+  noteSource('releve', 'releve', r.postings.length, null, r.at); return r.postings.length
+}
 /** Dernier passage complet du collecteur. */
-export const lastCollect = () => ((db().prepare("SELECT checked_at FROM sources WHERE key = 'collecte'").get() as Row | undefined)?.checked_at as string | undefined) ?? ((collected as { at: string }).at || null)
+export const lastCollect = () => ((db().prepare("SELECT checked_at FROM sources WHERE key = 'collecte'").get() as Row | undefined)?.checked_at as string | undefined) ?? null
 
 // E-mails : offer_id '' contient le modèle français, 'en' le modèle anglais.
 export const getMails = (userId: string): Record<string, Mail> =>

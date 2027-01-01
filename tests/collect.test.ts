@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { allowed, merge, parseRobots } from '../agent/collect'
+import { merge, readPage } from '../agent/collect'
+import { allowed, parseRobots } from '../agent/web'
 import { atsOf, boardsIn, detail, links, READERS, structured, type Get } from '../lib/ats'
 import { evaluate } from '../lib/eligibility'
 import { countryOf, isPilotJob, plainText, readCriteria, toOffer } from '../lib/posting'
