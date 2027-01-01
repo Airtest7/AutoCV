@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Offer } from '../lib/types'
 import { test } from 'node:test'
-import { learned, readPage } from '../agent/collect'
+import { learned, named, readPage } from '../agent/collect'
 import type { Get } from '../lib/ats'
 import { companyKey, emailsIn, guesses, isHome, mergeCompanies, openCall } from '../lib/contacts'
 import { brand, caa, cato, faa, wikidata } from '../lib/lists'
@@ -57,6 +57,10 @@ test('un e-mail ne passe jamais d’une compagnie à une autre par des initiales
   const delta = { name: 'Delta Air Lines', code: 'DAL', country: 'US', site: 'https://delta.test/' }; assert.equal(mergeCompanies([delta], [{ ...dale, site: 'https://dale-aviation.test/' }])[0].email, undefined)
   // Même avec un sigle identique, deux noms sans rapport sont deux compagnies.
   const both = mergeCompanies([delta], [{ ...dale, code: 'DAL', site: 'https://dale-aviation.test/' }]); assert.equal(both.length, 2); assert.equal(both[0].email, undefined)
+})
+test('une page de groupe range chaque annonce chez la bonne compagnie', () => {
+  const o = { airline: 'Hawaiian Airlines', code: 'HAL', title: 'Horizon Air First Officer', titleEn: 'Horizon Air First Officer' } as Offer, group = [{ name: 'Alaska Airlines', code: 'ASA' }, { name: 'Horizon Air', code: 'QXE' }]
+  assert.equal(named(o, group).airline, 'Horizon Air'); assert.equal(named({ ...o, titleEn: 'Alaska Pilot' }, group).code, 'ASA'); assert.equal(named({ ...o, titleEn: 'First Officer' }, group).airline, 'Hawaiian Airlines')
 })
 test('relevé importé : les fausses annonces restent dehors, une annonce disparue s’efface, un relevé déjà chargé ne revient pas', async () => {
   process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-')); const { importRecord, listPostings, directory } = await import('../lib/db')
