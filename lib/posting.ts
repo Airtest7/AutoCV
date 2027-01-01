@@ -181,7 +181,7 @@ export function readCriteria(title: string, text: string, country: string): { cr
 }
 
 const TITLE_NOISE = /\s*[-–|,(]*\s*(?:\(?(?:m\/?w\/?d|m\/?f\/?d|f\/?m\/?d|m\/f|f\/h|h\/f|w\/m\/d|m\/f\/x|all genders?|x\/f\/m)\)?|full[- ]time|part[- ]time|req\.?\s*#?\s*\d+|#\s*\d+|job id:? ?\d+|r-?\d{4,})\s*\)?\s*$/i
-export function cleanTitle(title: string) { let s = entities(title).replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
+export function cleanTitle(title: string) { let s = entities(title).replace(/\s*\(?\b(?:m\/w\/d|w\/m\/d|m\/f\/d|f\/m\/d|m\/f\/x|m\/w\/x|x\/f\/m|all genders)\b\)?/gi, '').replace(/\s+/g, ' ').trim(); for (let i = 0; i < 3; i++) s = s.replace(TITLE_NOISE, '').trim(); return s === s.toUpperCase() && s.length > 8 ? s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Atr|Crj|Erj|Pc|Cj\d|Sic|Pic|Be|Md|Dhc|Tri|Tre|Usa|Uk)\b/g, x => x.toUpperCase()) : s }
 const iso = (s?: string) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : undefined }
 const hash = (s: string) => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 33) ^ c } return (a >>> 0).toString(36) + (b >>> 0).toString(36) }
 

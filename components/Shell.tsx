@@ -25,7 +25,7 @@ export async function Shell({ userId, at, children }: { userId: string; at: At; 
 export async function TestMode({ from }: { from?: string | null }) {
   const t = await getT()
   return from ? <p className="note" style={{ marginBottom: 20 }}><span><b>{t('Les e-mails partent pour de vrai', 'E-mails are really sent')}</b>{t(`, depuis ${from}. Les candidatures sur les sites carrière restent en test.`, ` from ${from}. Applications on career sites are still in test mode.`)} <Link href="/offres/boite">{t('Réglages', 'Settings')}</Link></span></p>
-    : <p className="petit gris" style={{ marginBottom: 20 }}><b>{t('Mode test.', 'Test mode.')}</b> {t("Les agents s'exercent sur un site carrière et une boîte e-mail fictifs. Aucune compagnie ne reçoit ton dossier.", 'Agents practise on a fake career site and mailbox. No airline receives your file.')}</p>
+    : <p className="petit gris" style={{ margin: '-12px 4px 20px' }}>{t('Mode test : les agents s’exercent, aucune compagnie ne reçoit ton dossier.', 'Test mode: agents practise, no airline receives your file.')}</p>
 }
 
 export async function DossierHead({ at }: { at: 'pieces' | 'profil' | 'cv' }) {

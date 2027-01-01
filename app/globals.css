@@ -171,3 +171,8 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 .neuf { display: inline-block !important; margin-left: 8px; padding: 1px 8px; border-radius: 9px; background: #e3f4e6; color: var(--vert); font-size: .75rem; font-weight: 600; vertical-align: 2px; }
 .demande { display: grid; gap: 16px; margin-bottom: 24px; } .demande h2 { margin-top: 2px; }
 .saisie { min-height: 44px; width: 170px; padding: 0 14px; border: 1px solid transparent; border-radius: 12px; background: var(--champ); } .saisie:focus { background: var(--carte); border-color: var(--bleu-plein); }
+.ouvre { padding: 0; border: 0; background: none; font-weight: 600; text-align: left; } .ouvre::after { content: ''; position: absolute; inset: 0; } .rang:has(.ouvre:hover) { background: #fafafc; }
+.rang.offre { grid-template-columns: auto minmax(0, 1fr) auto; } .rang.offre:has(> input) { grid-template-columns: auto auto minmax(0, 1fr) auto; } .rang > input, .rang .btn, .rang .lien-a, .rang .suite .btn { position: relative; z-index: 1; } .chevron { width: 8px; height: 14px; color: #b9b9c0; }
+.action > span { flex: 1; padding-left: 4px; }
+@media (max-width: 700px) { .rang.offre:has(.ouvre) { grid-template-columns: auto minmax(0, 1fr) auto; } .rang.offre:has(> input) { grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 4px 10px; } .action { flex-direction: row; align-items: center; padding: 10px 10px 10px 16px; } .action .btn.grand { min-height: 46px; } .rang .tuile { width: 40px; height: 40px; font-size: .75rem; } }
+.lecture { padding-block: 16px !important; } .lecture > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 600; } .lecture:not([open]) { gap: 0; }

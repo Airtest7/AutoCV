@@ -92,6 +92,7 @@ export function hoursOf(p: Profile, m: Metric): { min: number; max: number } | n
   return v !== undefined ? { min: v, max: v } : m !== 'sim' && total !== null ? { min: 0, max: total } : null
 }
 
+const NATIVE: Record<string, string> = Object.fromEntries(Object.entries({ fr: 'FR MC', de: 'DE AT LI', es: 'ES MX AR CO CL PE VE EC UY PY BO CR PA DO GT HN SV NI CU', it: 'IT SM', pt: 'PT BR AO MZ CV', nl: 'NL', pl: 'PL', el: 'GR CY', tr: 'TR', ru: 'RU', zh: 'CN TW', ja: 'JP', en: 'US GB IE AU NZ', ar: 'SA AE EG JO KW QA OM BH LB MA DZ TN' }).flatMap(([l, c]) => c.split(' ').map(x => [x, l])))
 /** Ce qu'une licence prouve déjà. Ne remplit que les réponses manquantes. */
 export function implied(p: Profile): { profile: Profile; why: Partial<Record<'atplTheory' | 'mcc' | 'ir' | 'types', string>> } {
   const why: ReturnType<typeof implied>['why'] = {}, next = { ...p }, has = (t: string, not?: string) => p.licences.find(l => l.type === t && l.authority !== not)
@@ -101,6 +102,8 @@ export function implied(p: Profile): { profile: Profile; why: Partial<Record<'at
   const mcc = has('ATPL', 'FAA') ?? mpl; if (p.mcc === null && mcc) { next.mcc = 'mcc'; why.mcc = by(mcc) }
   // L'ATPL exige une IR multimoteur ; l'ATP américain porte les privilèges IFR de la classe qu'il couvre.
   const ir = atpl ?? mpl; if (p.ir === null && ir) { next.ir = ir.authority !== 'FAA' || p.ratings.includes('mepLand') || p.types?.some(x => x.valid) ? 'me' : 'se'; why.ir = by(ir) }
+  // La langue du pays dont on a la nationalité : inutile de la demander.
+  const own = p.nationalities.map(n => NATIVE[n]).filter(c => c && p.languages[c] === undefined); if (own.length) next.languages = { ...Object.fromEntries(own.map(c => [c, 6])), ...p.languages }
   // Une qualification de type figure toujours sur un CV : si les heures y ont été lues sans elle, c'est qu'il n'y en a pas.
   if (p.types === null && p.totalHours !== null && p.totalHours < 1500) { next.types = []; why.types = 'CV' }
   return { profile: next, why }
