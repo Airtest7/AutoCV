@@ -15,6 +15,7 @@ export type Piece = { id: string; name: string; kind: DocKind; read: ReadState |
 /** Totaux proposés d'un coup d'œil. Chacun se calcule seul dès que les heures par avion sont connues. */
 const TOTALS: [Metric, string, string][] = [['se', 'Monomoteur (SE)', 'Single-engine (SE)'], ['me', 'Multimoteur (ME)', 'Multi-engine (ME)'], ['picMe', 'Multimoteur, CDB', 'Multi-engine PIC'], ['turbine', 'Turbine', 'Turbine'], ['picTurbine', 'Turbine, CDB', 'Turbine PIC (TPIC)'], ['jet', 'Jet', 'Jet'], ['cs23', 'CS-23 et léger', 'CS-23 / Part 23'], ['cs25', 'CS-25', 'CS-25 / Part 25']]
 const ROLES: [Metric, string, string][] = [['sic', 'Copilote', 'Second in command (SIC)'], ['picus', 'PICUS', 'PICUS'], ['dual', 'Double commande', 'Dual received']]
+const USUAL = ['sic', 'dual', 'se', 'me', 'turbine', 'cs23', 'cs25', 'ifr', 'night', 'multiCrew']
 const GROUPS = [['identite', 'Identité', 'Identity'], ['licences', 'Licences', 'Licences'], ['heures', 'Heures', 'Hours'], ['medical', 'Médical', 'Medical'], ['divers', 'Langues et dispo', 'Languages and availability']] as const
 type Group = (typeof GROUPS)[number][0]
 
@@ -44,7 +45,7 @@ function Hours({ value, label, onSave, className }: { value: number | null | und
 const MAIN_RATINGS: Rating[] = ['sepLand', 'mepLand', 'night', 'pbn', 'fi', 'iri', 'cri', 'tri', 'sfi'], MAIN_LIMITS = ['OML', 'TML', 'VDL', 'VML', 'VNL', 'OCL', 'SIC']
 /** needs : ce que les offres ouvertes à ce profil demandent vraiment. Le reste n'est pas affiché, l'agent le demandera si un formulaire l'exige. */
 export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: string[]; profile: Profile; countries: Country[]; pieces: Piece[]; ai: boolean }) {
-  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [wide, setWide] = useState(false), [codes, setCodes] = useState(false), [all, setAll] = useState(false)
+  const t = useT(), YES_NO: [boolean, string][] = [[true, t('Oui', 'Yes')], [false, t('Non', 'No')]], router = useRouter(), [p, setP] = useState(profile), [pending, start] = useTransition(), [error, setError] = useState(false), [tab, setTab] = useState<Group>('identite'), [wide, setWide] = useState(false), [codes, setCodes] = useState(false), [all, setAll] = useState(false), [more, setMore] = useState(false)
   const busy = pieces.some(x => x.read?.status === 'queued' || x.read?.status === 'running')
   useEffect(() => { if (!busy) return; const timer = setInterval(() => router.refresh(), 1500); return () => clearInterval(timer) }, [busy, router])
   // Une lecture terminée apporte de nouvelles valeurs : on les affiche sans recharger la page.
@@ -90,6 +91,9 @@ export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: 
     const planes = auto ? [...new Set(Object.entries(byType).filter(([r]) => { const i = HOUR_ROWS[r as HourRow]; return m === 'total' || m === 'pic' || m === 'sic' || (m === 'me' || m === 'picMe' ? i.me : m === 'turbine' || m === 'picTurbine' ? i.turbine : m === 'jet' ? i.jet : m === 'cs25' ? i.cs25 : m === 'cs23' ? !i.cs25 : m === 'se' && !i.me) }).flatMap(([, x]) => x!.names))] : []
     return <label className="reglage" key={m}><span>{label}{auto ? <small className="auto">{planes.length ? t(`Calculé avec tes heures ${planes.join(', ')}`, `Worked out from your ${planes.join(', ')} hours`) : t('Calculé', 'Worked out')}</small> : from(path) && <small className="lu">{t('Lu dans', 'Read in')} {from(path)!.name}</small>}</span><Hours label={label} value={value} onSave={n => save({ [path]: n })} /></label>
   }
+  // Les heures que tout le monde demande restent visibles. Les autres apparaissent si elles sont remplies, ou si une offre à ta portée s'en sert.
+  const shows = (m: string, filled: boolean) => more || filled || USUAL.includes(m) || needs.includes(`h.${m}`), sums = TOTALS.filter(([m]) => shows(m, !!(known(m) ?? typed(m)))), roles = ROLES.filter(([m]) => shows(m, !!(known(m) ?? typed(m)))), extras = (Object.keys(EXTRAS) as Extra[]).filter(k => shows(k, !!p.extras[k] || !!known(k as Metric)))
+  const hidden = TOTALS.length + ROLES.length + Object.keys(EXTRAS).length - sums.length - roles.length - extras.length
   const why = (k: 'atplTheory' | 'mcc' | 'ir', label: string) => (facts.why[k] ? <span>{label}<small className="auto">{t(`Déduit de ta licence ${facts.why[k]}`, `Implied by your ${facts.why[k]} licence`)}</small></span> : name(label, k))
   const planes = [...new Set(Object.values(byType).flatMap(x => x!.names))], fills = [...new Set(Object.keys(byType).flatMap(r => { const i = HOUR_ROWS[r as HourRow]; return [i.cs25 ? t('CS-25', 'CS-25 / Part 25') : t('CS-23', 'CS-23 / Part 23'), i.jet && 'jet', i.turbine && 'turbine', i.me && t('multimoteur', 'multi-engine'), i.cs25 && t('équipage multiple', 'multi-crew')].filter(Boolean) as string[] }))]
   const langs = Object.keys(LANG).filter(c => ['en', 'fr'].includes(c) || c in p.languages)
@@ -145,14 +149,15 @@ export function ProfileForm({ profile, countries, pieces, ai, needs }: { needs: 
 
       {tab === 'heures' && <>
         {fills.length > 0 && <p className="note"><span>{t(`Tes heures sur ${planes.join(', ')} remplissent déjà : ${fills.join(', ')}.`, `Your ${planes.join(', ')} hours already fill in: ${fills.join(', ')}.`)}</span></p>}
-        <div><div className="liste">{total('total', t('Total', 'Total time'))}{total('pic', t('Commandant de bord (CDB)', 'Pilot in command (PIC)'))}{ROLES.map(([m, l, e]) => total(m, t(l, e)))}</div>
+        <div><div className="liste">{total('total', t('Total', 'Total time'))}{total('pic', t('Commandant de bord (CDB)', 'Pilot in command (PIC)'))}{roles.map(([m, l, e]) => total(m, t(l, e)))}</div>
           {warnings.map(w => <p className="petit ko" role="alert" style={{ padding: '8px 4px' }} key={w}>{w}</p>)}</div>
         <section><h2 className="sous">{t('Par catégorie', 'By category')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Remplis ce que tu connais, le reste se calcule. Tu peux écrire 32:30.', 'Fill in what you know, the rest is worked out. You can type 32:30.')}</p>
-          <div className="liste">{TOTALS.map(([m, l, e]) => total(m, t(l, e)))}</div></section>
+          <div className="liste">{sums.map(([m, l, e]) => total(m, t(l, e)))}</div></section>
         <section><h2 className="sous">{t('Conditions de vol', 'Flight conditions')}</h2><p className="petit gris" style={{ margin: '-6px 4px 12px' }}>{t('Ces heures sont déjà comptées dans ton total, sauf le simulateur.', 'These hours are already part of your total, except simulator time.')}</p>
-          <div className="liste">{(Object.keys(EXTRAS) as Extra[]).map(k => k === 'multiCrew' && (known(k) ?? 0) > (p.extras[k] ?? 0)
+          <div className="liste">{extras.map(k => k === 'multiCrew' && (known(k) ?? 0) > (p.extras[k] ?? 0)
             ? <label className="reglage" key={k}><span>{t(EXTRAS[k])}<small className="auto">{t(`Calculé avec tes heures ${planes.join(', ') || 'CS-25'}`, `Worked out from your ${planes.join(', ') || 'CS-25'} hours`)}</small></span><Hours label={t(EXTRAS[k])} value={known(k)} onSave={n => save({ [`extras.${k}`]: n })} /></label>
-            : <label className="reglage" key={k}>{name(t(EXTRAS[k]), `extras.${k}`)}<Hours label={t(EXTRAS[k])} value={p.extras[k]} onSave={n => save({ [`extras.${k}`]: n })} /></label>)}</div></section>
+            : <label className="reglage" key={k}>{name(t(EXTRAS[k]), `extras.${k}`)}<Hours label={t(EXTRAS[k])} value={p.extras[k]} onSave={n => save({ [`extras.${k}`]: n })} /></label>)}</div>
+          {hidden > 0 && <button type="button" className="lien" style={{ padding: '12px 4px 0' }} onClick={() => setMore(true)}>{t('Afficher tous les types d’heures', 'Show every kind of hours')}</button>}</section>
         <details className="detail"><summary>{t('Détail par avion et par fonction, comme dans ton carnet', 'Breakdown by aircraft and role, as in your logbook')}</summary>
           <p className="petit gris" style={{ margin: '0 4px 12px' }}>{t('Chaque heure dans une seule case. « Autre » sert si tu ne connais que le total de la ligne.', 'Each hour goes in one box only. Use “Other” if you only know the total of the row.')}</p>
           <div className="carte heures">

@@ -27,7 +27,7 @@ test('une pièce ou une case que peu d’offres demandent reste cachée', () => 
   assert.deepEqual(kinds(emptyProfile, []), ['cv', 'lettre', 'licence', 'medical', 'carnet'])
   const mcc = (n: number) => Array.from({ length: n }, (_, i) => offer(`m${i}`, { criteria: [{ t: 'mcc' }] }))
   assert.ok(!kinds(emptyProfile, mcc(2)).includes('mcc')); assert.ok(kinds(emptyProfile, mcc(6)).includes('mcc')); assert.ok(!kinds({ ...emptyProfile, mcc: 'none' }, mcc(6)).includes('mcc'))
-  assert.deepEqual(needs(emptyProfile, [offer('t', { criteria: [{ t: 'height', min: 160, max: 190 }] })]), ['height']); assert.deepEqual(needs(emptyProfile, []), [])
+  assert.deepEqual(needs(emptyProfile, [offer('t', { criteria: [{ t: 'height', min: 160, max: 190 }] })]), ['height']); assert.deepEqual(needs(emptyProfile, []), []); assert.deepEqual(needs(emptyProfile, [offer('h', { criteria: [{ t: 'hours', min: 100, of: 'xc' }, { t: 'hours', min: 200 }] })]), ['h.xc'])
 })
 test('catalogue : une annonce en ligne confirme la fiche de la compagnie, plusieurs la remplacent', () => {
   const fixed = offer('fiche', { airline: 'Acme Airlines', country: 'US', title: 'Copilote', titleEn: 'First Officer', status: 'a_confirmer' }), a = live('a', { airline: 'Acme', country: 'US', url: 'https://a' }), b = live('b', { airline: 'Acme', country: 'US' }), other = live('c', { airline: 'Autre', country: 'FR' })

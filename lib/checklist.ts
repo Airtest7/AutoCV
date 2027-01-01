@@ -32,10 +32,10 @@ export function checklist(p: Profile, offers: Offer[], docs: Doc[]): Sections {
   const shown = (s: Slot) => BASE.includes(s.kind) || (COMMON.includes(s.kind) && s.n >= MANY && !lacks(s.kind, p))
   return { main: slots.filter(shown), kept: slots.filter(s => !shown(s) && docs.some(d => d.kind === s.kind)) }
 }
-/** Cases rares du profil dont dépend au moins une offre encore ouverte : taille, études, type de formation. */
+/** Cases rares du profil dont dépend au moins une offre encore ouverte : taille, études, type de formation, et « h.… » pour un type d'heures. */
 export function needs(p: Profile, offers: Offer[]): string[] {
   const open = offers.filter(o => o.status !== 'fermee' && evaluate(o, p).state !== 'ineligible').flatMap(o => flat(o.criteria))
-  return [open.some(c => c.t === 'height') && 'height', open.some(c => c.t === 'education') && 'education', open.some(c => (c.t === 'pic' || c.t === 'hoursByTraining') && c.integrated !== c.modular) && 'training'].filter(x => typeof x === 'string')
+  return [open.some(c => c.t === 'height') && 'height', open.some(c => c.t === 'education') && 'education', open.some(c => (c.t === 'pic' || c.t === 'hoursByTraining') && c.integrated !== c.modular) && 'training', ...new Set(open.map(c => c.t === 'hours' && c.of && `h.${c.of}`))].filter(x => typeof x === 'string')
 }
 /** Pièces qui prouvent les critères d'une offre et que le candidat n'a pas encore déposées. Elles ne bloquent rien, la compagnie les demandera. */
 export const proofs = (o: Offer, docs: Doc[]): DocKind[] =>
