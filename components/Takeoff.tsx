@@ -31,7 +31,7 @@ export function Takeoff({ first, stats, inside }: { first: { total: number; rows
           <div className="ligne"><Segments label={t('Licence', 'Licence')} value={a.licence} options={LICENCES.map(l => [l, l])} onPick={licence => set({ licence })} /><label className="autorite"><span className="sr">{t('Autorité', 'Authority')}</span><select value={a.authority} onChange={e => set({ authority: e.target.value })}>{AUTHORITIES.filter(x => x !== 'Autre').map(x => <option key={x} value={x}>{t(x)}</option>)}</select></label></div>
           <label className="heures-vol"><span>{t('Heures de vol', 'Flight hours')}<output>{t.n(a.hours)}{a.hours === STEPS.at(-1) && '+'} h</output></span><input type="range" min={0} max={STEPS.length - 1} step={1} value={at} aria-valuetext={`${a.hours} h`} onChange={e => set({ hours: STEPS[Number(e.target.value)] })} /></label>
           <div className="acquis">{tick('ir', 'IR/ME')}{tick('mcc', 'MCC')}{a.licence !== 'ATPL' && tick('theory', t('ATPL théorique'))}</div>
-          <p className="petit">{t('Calculé sur les annonces du moment, avec un médical classe 1 et l’anglais niveau 4.', 'Based on current ads, assuming a Class 1 medical and English level 4.')}</p>
+          <p className="petit">{t('Calculé sur les annonces ouvertes, avec un médical classe 1, l’anglais niveau 4 et sans qualification de type. Ton dossier précise le reste.', 'Based on open ads, assuming a Class 1 medical, English level 4 and no type rating. Your file fills in the rest.')}</p>
         </div>
       </div>
       {/* Une aile et son winglet, vus du hublot. */}

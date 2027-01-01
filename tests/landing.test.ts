@@ -41,3 +41,16 @@ test('la démonstration ajoute au CV seulement ce que le profil dit, et couvre p
 test('les réponses remplissent le profil sans rien y ajouter', () => {
   const p = profileFrom({ ...START, ir: false }); assert.deepEqual([p.licences, p.totalHours, p.ir, p.mcc, p.atplTheory, p.medical.cls], [[{ type: 'CPL', authority: 'EASA' }], 200, 'none', 'mcc', true, null])
 })
+
+test('un poste réservé aux pilotes qualifiés, une place d’instructeur ou une annonce d’un autre âge ne comptent pas sur l’accueil', async () => {
+  const { sift, toOffer } = await import('../lib/posting'), { catalog } = await import('../lib/catalog'), { OFFERS } = await import('../lib/offers')
+  const who = { code: 'EAV', name: 'E-Aviation', country: 'DE' }, ad = (title: string, url: string, posted = '2026-11-02') => toOffer({ title, url, posted, text: 'We are looking for a pilot to join our team. CPL(A) with ME/IR and ATPL theory required. Apply now with your CV and licences.' }, who as never, '2027-01-01')!
+  const rated = ad('First Officer XLS+ - TYPE RATED ONLY - Stuttgart', 'https://eav.example/jobs/10'), odd = ad('First Officer Zorglub, type rated', 'https://eav.example/jobs/11'), plain = ad('First Officer XLS+, non type-rated', 'https://eav.example/jobs/12'), teach = ad('Multi Engine Flight Instructor', 'https://eav.example/jobs/13')
+  assert.deepEqual(rated.criteria.at(-1), { t: 'type', names: ['C560XL'] }); assert.equal(odd.criteria.at(-1)!.t, 'declared'); assert.ok(!plain.criteria.some(c => c.t === 'type' || c.t === 'declared'))
+  // Une annonce rangée avant cette règle la reçoit au passage suivant, une seule fois.
+  const old = { ...rated, criteria: rated.criteria.slice(0, -1) }, again = sift(old)!; assert.equal(again.criteria.length, rated.criteria.length); assert.equal(sift(again), again)
+  const zimex = OFFERS.find(o => o.id === 'zimex-atr')!, stale = { ...toOffer({ title: 'ATR First Officer', url: zimex.url, posted: '2025-02-07', text: 'CPL and ME/IR required, 200 hours total time. Apply now.' }, { code: 'IMX', name: 'Zimex Aviation', country: 'CH' } as never, '2027-01-01')!, country: 'CH' }
+  assert.equal(stale.status, 'a_confirmer'); assert.equal(catalog([stale]).find(o => o.id === 'zimex-atr')!.status, 'a_confirmer'); assert.equal(catalog([{ ...stale, status: 'ouverte' }]).find(o => o.id === 'zimex-atr')!.status, 'ouverte')
+  savePostings('essai2', 'essai2', [rated, odd, plain, teach]); const now = Date.now; Date.now = () => now() + 120_000
+  try { const ids = matches({ ...START, hours: 1500 }, fr); assert.ok(ids.total > 0); const all = [START, { ...START, hours: 1500 }].flatMap(a => matches(a, fr).rows.map(r => r.id)); for (const o of [rated, odd, teach]) assert.ok(!all.includes(o.id), o.title); assert.ok(all.includes(plain.id)) } finally { Date.now = now }
+})

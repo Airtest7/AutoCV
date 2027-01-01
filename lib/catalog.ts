@@ -38,7 +38,7 @@ export function catalog(found = listPostings(), fixed = OFFERS): Offer[] {
     const plane = findAircraft(o.titleEn || o.title)?.name, twins = live.filter(l => ((page(l.url) === page(o.url) && (key(l.airline).includes(key(o.airline)) || key(o.airline).includes(key(l.airline)))) || (key(l.airline) === key(o.airline) && l.country === o.country)) && seat(l) === seat(o) && (!plane || !l.live?.plane || l.live.plane === plane))
     // Plusieurs annonces précises valent mieux qu'une fiche générale ; une seule confirme la fiche, dont les critères sont vérifiés.
     if (twins.length > 1) continue
-    if (twins.length === 1) { used.add(twins[0].id); out.push({ ...o, status: 'ouverte', url: twins[0].url, checkedAt: twins[0].checkedAt, live: { ...twins[0].live!, sure: true, guess: undefined, checked: true } }) } else out.push(o)
+    if (twins.length === 1) { used.add(twins[0].id); out.push({ ...o, /* Une annonce de plus d'un an ne prouve pas que le poste est ouvert. */ status: twins[0].status === 'ouverte' ? 'ouverte' : o.status, url: twins[0].url, checkedAt: twins[0].checkedAt, live: { ...twins[0].live!, sure: true, guess: undefined, checked: true } }) } else out.push(o)
   }
   return [...out, ...live.filter(l => !used.has(l.id))]
 }

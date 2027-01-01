@@ -1,5 +1,5 @@
 import type { Answers } from './answers'
-import { catalog } from './catalog'
+import { catalog, seat } from './catalog'
 import type { Cv } from './cv'
 import { directory } from './db'
 import { applyEdits } from './edits'
@@ -16,18 +16,20 @@ export const profileFrom = (a: Answers, p: Profile = emptyProfile): Profile => (
 // La page d'accueil est publique : le catalogue n'y est relu qu'une fois par minute. Seules les offres vues ouvertes comptent, pas celles à confirmer.
 let memo: { at: number; offers: Offer[]; stats: { jobs: number; airlines: number; mails: number } } | null = null
 function open() {
-  if (!memo || Date.now() - memo.at > 60_000) { const all = catalog().filter(o => o.status !== 'fermee'), book = directory(); memo = { at: Date.now(), offers: all.filter(o => o.status === 'ouverte' && !o.live?.open && (!o.live || o.live.sure)), stats: { jobs: all.length, airlines: book.length, mails: book.filter(c => c.email).length } } }
+  if (!memo || Date.now() - memo.at > 60_000) { const all = catalog().filter(o => o.status !== 'fermee'), book = directory(); memo = { at: Date.now(), offers: all.filter(o => o.status === 'ouverte' && seat(o) !== 'instructor' && !o.live?.open && (!o.live || o.live.sure)), stats: { jobs: all.length, airlines: book.length, mails: book.filter(c => c.email).length } } }
   return memo
 }
 export const stats = () => open().stats
 
 export type Row = { id: string; code: string; airline: string; title: string; place: string; /** Jours depuis la publication, quand l'annonce le dit. */ days: number | null }
-/** Le médical classe 1 et l'anglais niveau 4 sont supposés acquis, et la page le dit. */
-const supposed = (a: Answers) => profileFrom(a, { ...emptyProfile, medical: { ...emptyProfile.medical, cls: '1' }, languages: { en: 4 } })
+/** Le médical classe 1 et l'anglais niveau 4 sont supposés acquis, sans qualification de type, et la page le dit. */
+const supposed = (a: Answers) => profileFrom(a, { ...emptyProfile, medical: { ...emptyProfile.medical, cls: '1' }, languages: { en: 4 }, types: [] })
 export type Near = { code: string; airline: string; title: string; gap: string }
+/** Ce que la page d'accueil ne demande pas mais qui ferme vraiment un poste : une qualification, ou des heures précises. Dans le doute, l'offre ne compte pas. */
+const closed = (o: Offer, p: Profile) => evaluate(o, p).checks.some((c, i) => { const k = o.criteria[i]; return c.state === 'ko' || (c.state === 'unknown' && (['type', 'cs25', 'rating'].includes(k.t) || (k.t === 'declared' && k.key.startsWith('qt-')) || (k.t === 'hours' && !(k.of === 'pic' && k.min <= 100)))) })
 /** Offres que ces réponses n'écartent pas, les plus récentes d'abord. */
 export function matches(a: Answers, t: T): { total: number; rows: Row[] } {
-  const p = supposed(a), list = open().offers.filter(o => evaluate(o, p).checks.every(c => c.state !== 'ko')), seen = new Set<string>(), rows: Row[] = []
+  const p = supposed(a), list = open().offers.filter(o => !closed(o, p)), seen = new Set<string>(), rows: Row[] = []
   for (const o of [...list].sort((x, y) => (y.live?.posted ?? '').localeCompare(x.live?.posted ?? ''))) {
     if (rows.length === 7) break
     if (seen.has(o.airline)) continue

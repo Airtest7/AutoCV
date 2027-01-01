@@ -38,7 +38,16 @@ export function sift(o: Offer): Offer | null {
   if (/^https:\/\/careers\.ba\.com\//.test(o.url) && o.airline === 'BA CityFlyer' && !/city ?flyer/i.test(o.titleEn || o.title)) return sift({ ...o, airline: 'British Airways', code: 'BAW' })
   const title = cleanTitle(o.title, o.url), titleEn = o.titleEn && cleanTitle(o.titleEn, o.url)
   if (said === 'rubrique') return offTopic(o.url) ? null : opened(o)
-  return !isPilotJob(titleEn || title) ? null : title === o.title && titleEn === o.titleEn ? o : { ...o, title, titleEn }
+  if (!isPilotJob(titleEn || title)) return null
+  const need = ratedOnly(titleEn || title, o.criteria)
+  return title === o.title && titleEn === o.titleEn && !need ? o : { ...o, title, titleEn, ...(need && { criteria: [...o.criteria, need] }) }
+}
+/** Un titre qui réserve le poste aux pilotes déjà qualifiés (« TYPE RATED ONLY »), quand le texte n'en avait rien dit. */
+function ratedOnly(title: string, criteria: Criterion[]): Criterion | null {
+  const t = low(title)
+  if (!/\brated\b|\bqt (?:obligatoire|exigee|requise)/.test(t) || /\b(?:non|un|not|no)[- ]?(?:type[- ]?)?rated|rated or\b|instrument rated|\bir rated/.test(t) || criteria.some(c => c.t === 'type' || c.t === 'cs25' || c.t === 'anyOf' || (c.t === 'declared' && c.key.startsWith('qt-')))) return null
+  const plane = planeIn(t)
+  return plane?.typed ? { t: 'type', names: [plane.name] } : { t: 'declared', key: `qt-${t.replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`, question: 'As-tu déjà la qualification de type que le titre de l’annonce demande ?', expect: true }
 }
 /** Une page qui recrute en continu, sans annonce précise. */
 export const opened = (o: Offer): Offer => ({ ...o, title: 'Pilote, candidature ouverte', titleEn: 'Pilot, open application', live: { ...o.live!, seat: 'pilot', open: true } })
@@ -217,9 +226,9 @@ export function toOffer(raw: Raw, who: Employer, today: string): Offer | null {
   // Le texte tranche : une école vend une formation, une usine cherche un pilote de ligne de production.
   if (isFactory(title, body, raw.url) || (!raw.posted && !BOARD.test(raw.url) && isSchool(body))) return null
   const place = entities((raw.place ?? '').replace(/,\s*,/g, ',')).replace(/\s+/g, ' ').trim().slice(0, 80), country = (raw.country?.length === 2 ? raw.country.toUpperCase() : countryOf(raw.country ?? '')) || countryOf(place) || who.country || countryOf(title)
-  const { criteria, sure, guess } = readCriteria(title, body, country), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
+  const { criteria, sure, guess } = readCriteria(title, body, country), need = ratedOnly(title, criteria), plane = planeIn(title), old = iso(raw.posted), stale = !!old && Date.parse(today) - Date.parse(old) > 365 * 86_400_000
   const offer: Offer = {
-    id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: stale ? 'a_confirmer' : 'ouverte', criteria, documents: ['cv'],
+    id: `web-${hash(raw.url.replace(/#.*$|[?&]utm_\w+=[^&]*/g, '') + title)}`, code: who.code, airline: who.name, title, titleEn: title, place: place || '', country, url: raw.url, checkedAt: today, status: stale ? 'a_confirmer' : 'ouverte', criteria: need ? [...criteria, need] : criteria, documents: ['cv'],
     live: { seat: seatOf(title), posted: iso(raw.posted), sure, ...(guess && { guess }), ...(plane && { plane: plane.name }) },
   }
   return said === 'rubrique' ? opened(offer) : offer
