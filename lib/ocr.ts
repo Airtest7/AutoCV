@@ -51,7 +51,7 @@ async function look(image: Buffer): Promise<Page> {
     // Un tableau est parfois découpé en blocs : on réunit ce qui est à la même hauteur.
     const merged: { y: number; h: number; words: { x0: number; x1: number; text: string }[] }[] = []
     for (const l of rows) { const y = (l.bbox.y0 + l.bbox.y1) / 2, h = l.bbox.y1 - l.bbox.y0, same = merged.find(m => Math.abs(m.y - y) < Math.min(m.h, h) * .5), words = l.words.map(w => ({ x0: w.bbox.x0, x1: w.bbox.x1, text: w.text })); if (same) same.words.push(...words); else merged.push({ y, h, words }) }
-    for (const m of merged.sort((a, b) => a.y - b.y)) { const line: Cell[] = []; for (const w of m.words.sort((a, b) => a.x0 - b.x0)) { const last = line.at(-1); if (last && w.x0 - last.x - last.w < m.h * 1.1) { last.text += ` ${w.text}`; last.w = w.x1 - last.x } else line.push({ x: w.x0, w: w.x1 - w.x0, text: w.text }) } lines.push(line) }
+    for (const m of merged.sort((a, b) => a.y - b.y)) { const line: Cell[] = []; for (const w of m.words.sort((a, b) => a.x0 - b.x0)) { const last = line.at(-1); if (last && w.x0 - last.x - last.w < m.h * 1.1) { last.text += ` ${w.text}`; last.w = w.x1 - last.x } else line.push({ x: w.x0, w: w.x1 - w.x0, text: w.text, y: -m.y, s: m.h }) } lines.push(line) }
     // Peu de mots : ce n'est pas une page lue, même si chacun paraît sûr.
     return { text: rows.length ? lines.map(l => l.map(c => c.text).join(' ')).join('\n') : d.text, lines: rows.length ? lines : textLines(d.text), ocr: true, sure: words.length ? words.reduce((n, w) => n + w.confidence, 0) / words.length * Math.min(1, words.length / 6) : 0 }
   } finally { if (!--jobs) { rest = setTimeout(() => void stopReaders(), 60_000); rest.unref() } }

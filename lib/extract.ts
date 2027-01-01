@@ -12,12 +12,12 @@ export async function pdfText(data: Buffer) {
 
 type Item = Awaited<ReturnType<typeof extractTextItems>>['items'][number]
 /** Morceaux d'une même ligne, séparés là où il y a un vrai blanc. */
-function pageLines(page: Item): Line[] {
+function pageLines(page: Item, p = 0): Line[] {
   const rows: { y: number; size: number; items: Item }[] = []
   for (const it of page.filter(i => i.str.trim())) { const size = it.fontSize || 10, row = rows.find(r => Math.abs(r.y - it.y) < Math.min(r.size, size) * .45); if (row) row.items.push(it); else rows.push({ y: it.y, size, items: [it] }) }
-  return rows.sort((a, b) => b.y - a.y).map(({ items, size }) => {
+  return rows.sort((a, b) => b.y - a.y).map(({ items, size, y }) => {
     const line: Cell[] = []
-    for (const it of items.sort((a, b) => a.x - b.x)) { const last = line.at(-1), gap = last ? it.x - last.x - last.w : Infinity; if (last && gap < size * .9) { last.text += (gap > size * .12 ? ' ' : '') + it.str.trim(); last.w = it.x + it.width - last.x } else line.push({ x: it.x, w: it.width, text: it.str.trim() }) }
+    for (const it of items.sort((a, b) => a.x - b.x)) { const last = line.at(-1), gap = last ? it.x - last.x - last.w : Infinity; if (last && gap < size * .9) { last.text += (gap > size * .12 ? ' ' : '') + it.str.trim(); last.w = it.x + it.width - last.x } else line.push({ x: it.x, w: it.width, text: it.str.trim(), y, s: it.fontSize || size, p }) }
     return line
   })
 }
@@ -26,7 +26,7 @@ export async function pdfPages(data: Buffer): Promise<{ text: string; lines: Lin
   let texts: string[]
   try { texts = (await extractText(await getDocumentProxy(new Uint8Array(data)), { mergePages: false })).text.map(x => x.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n')) } catch { return [] }
   if (!texts.some(t => t.trim())) return texts.map(text => ({ text, lines: [] }))
-  try { const { items } = await extractTextItems(new Uint8Array(data)); return texts.map((text, i) => ({ text, lines: pageLines(items[i] ?? []) })) } catch { return texts.map(text => ({ text, lines: textLines(text) })) }
+  try { const { items } = await extractTextItems(new Uint8Array(data)); return texts.map((text, i) => ({ text, lines: pageLines(items[i] ?? [], i) })) } catch { return texts.map(text => ({ text, lines: textLines(text) })) }
 }
 /** Le même, pour toute la pièce. */
 export async function pdfRead(data: Buffer): Promise<{ text: string; lines: Line[] }> {

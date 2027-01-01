@@ -4,7 +4,7 @@ import type { Extra, HourCol, HourRow, Metric, Profile, TypeRating } from './typ
 /** À augmenter quand la lecture des heures change : les pièces déjà déposées sont alors relues une fois. */
 export const HOURS_READ = 2
 /** Un morceau de texte et sa place sur la ligne : c'est ce qui permet de relire un tableau. */
-export type Cell = { x: number; w: number; text: string }
+export type Cell = { x: number; w: number; text: string; /** Hauteur sur la page, taille des lettres et page, quand la pièce les donne. */ y?: number; s?: number; p?: number }
 export type Line = Cell[]
 
 /** Texte sans coordonnées : les colonnes se devinent aux tabulations, barres et espaces multiples. */

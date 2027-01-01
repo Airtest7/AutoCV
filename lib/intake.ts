@@ -1,5 +1,5 @@
 import { PDFDocument } from 'pdf-lib'
-import { parseCv } from './cv'
+import { readCvLayout } from './cv-read'
 import { addDoc, editProfile, finishRead, getCvs, getLetters, listDocs, readDoc, removeDoc, requestRead, saveCv, saveLetter, setDocInfo, setDocLang, type Doc } from './db'
 import { mergeProfile } from './extract'
 import { forgetHours } from './hour-paths'
@@ -28,7 +28,7 @@ export function learn(userId: string, doc: Doc, kind: DocKind, text: string, lin
     const m = mergeProfile(p, facts, { name: doc.filename, kind }); filled = m.filled.length; return m.profile
   })
   if (doc.offerId || text.trim().length <= 200) return filled
-  if (kind === 'cv' && !getCvs(userId)['']) saveCv(userId, '', parseCv(text, profile))
+  if (kind === 'cv' && !getCvs(userId)['']) saveCv(userId, '', readCvLayout(lines, text, profile))
   if (kind === 'lettre') { const lang = doc.lang ?? letterLanguage(text), slot = lang === 'en' ? 'en' : ''; if (!doc.lang && lang) setDocLang(userId, doc.id, lang); if (lang && !getLetters(userId)[slot]) saveLetter(userId, slot, text.trim()) }
   return filled
 }
