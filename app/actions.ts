@@ -5,11 +5,12 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { NAME } from '../lib/brand'
+import { readBatch, settlePick } from '../lib/batch'
+import { cleanPatch, newPick, unread, type Pick } from '../lib/batch-parts'
 import { cleanCv, type Cv } from '../lib/cv'
 import { renderCv } from '../lib/render'
 import { cleanStyle, type Style } from '../lib/style'
-import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocInfo, setDocKind, setDocLabel, finishRead, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
-import { evaluate } from '../lib/eligibility'
+import { directory, dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferFile, listTracks, removeTrack, saveTrack, dropProposal, getCvs, getLetters, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocInfo, setDocKind, setDocLabel, setDocLang, isSecondCv, getPicks, savePick, dropPicks, finishRead, draftsSent, dropDraft, saveDesign, saveDraft, settleSubmission } from '../lib/db'
 import { isHourPath, placeNote } from '../lib/hour-paths'
 import { companyKey } from '../lib/contacts'
 import { baseMail, cleanMail, fillMail, isEmail, mailFor, mailLines, slotOf } from '../lib/mail'
@@ -22,11 +23,7 @@ import { learn, letterLanguage, newCv, rejoin } from '../lib/intake'
 import { LEARNED } from '../lib/read'
 import { groupPages, recognize } from '../lib/recognize'
 import { iso, pdfPages, sniff } from '../lib/extract'
-import { airlineNames, catalog } from '../lib/catalog'
-import { generalCv } from '../lib/general-cv'
 import { getLang, getT } from '../lib/lang'
-import { live } from '../lib/make'
-import { suggest } from '../lib/suggest'
 import { aiReady } from '../lib/tailor'
 import { DOC_KINDS, emptyProfile, STAGES, type DocKind, type MailMode, type Profile, type Stage, type Track } from '../lib/types'
 
@@ -62,12 +59,14 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
     // Un nouveau fichier pour cette offre remplace la version précédente.
     if (kind === 'cv' && offerId) { dropOfferFile(user.id, offerId, 'cv'); saveCv(user.id, offerId, null) }
     if (kind === 'lettre' && offerId) dropOfferFile(user.id, offerId, 'lettre')
-    const said = form.get('lang'), lang = kind !== 'lettre' ? null : isLang(said) ? said : letterLanguage(text)
+    // Un second CV, dans une autre langue, s'ajoute au premier sans le remplacer.
+    const said = form.get('lang'), second = kind === 'cv' && !offerId && isLang(said) && !!pickDoc(listDocs(user.id), 'cv', ''), lang = second ? said : kind !== 'lettre' ? null : isLang(said) ? said : letterLanguage(text)
+    if (second) { for (const d of listDocs(user.id)) if (isSecondCv(d) && d.lang === said) removeDoc(user.id, d.id); saveCv(user.id, said, null) }
     // Une seule lettre générale par langue : la nouvelle remplace l'ancienne.
     if (kind === 'lettre' && !offerId && isLang(said)) for (const d of listDocs(user.id)) if (d.kind === 'lettre' && !d.offerId && d.lang === said) removeDoc(user.id, d.id)
     const id = addDoc(user.id, { kind, filename: name, mime, offerId, lang, label: kind === 'perso' ? docLabel(name.replace(/\.[a-z0-9]{2,4}$/i, '')) : null }, data)
     res.added.push({ id, name, kind })
-    if (offerId) continue
+    if (offerId || second) continue
     if (kind === 'cv') newCv(user.id, id)
     // Un CV en texte est lu tout de suite. Le reste passe par l'agent, qui lit aussi les images et sépare les PDF qui réunissent plusieurs pièces.
     const several = !isKind(forced) && pages.length > 1 && (pages.some(p => p.text.trim().length < 40) || groupPages(pages.map(p => p.text)).length > 1)
@@ -81,14 +80,17 @@ export async function dropFiles(form: FormData): Promise<DropResult> {
 /** Quand le CV général change, son contenu est relu depuis le nouveau fichier. */
 function forgetCv(userId: string, id: string, kind?: DocKind) {
   const d = listDocs(userId).find(x => x.id === id)
-  if (d && !d.offerId && (d.kind === 'cv' || kind === 'cv')) saveCv(userId, '', null)
+  if (d && isSecondCv(d)) saveCv(userId, d.lang!, null)
+  if (d && !d.offerId && ((d.kind === 'cv' && !d.lang) || kind === 'cv')) saveCv(userId, '', null)
 }
-export async function changeKind(id: string, kind: DocKind) { const u = await requireUser(); if (isKind(kind)) { forgetCv(u.id, id, kind); setDocKind(u.id, id, kind); if (kind === 'cv') newCv(u.id, id); setDocInfo(u.id, id, null); if (LEARNED.includes(kind)) requestRead(u.id, id, 'local') } revalidatePath('/', 'layout') }
+/** Sans CV générique, celui qui reste prend sa place. */
+function promoteCv(userId: string) { const docs = listDocs(userId), d = docs.findLast(isSecondCv); if (d && !pickDoc(docs, 'cv', '')) { saveCv(userId, '', getCvs(userId)[d.lang!] ?? null); saveCv(userId, d.lang!, null); setDocLang(userId, d.id, null) } }
+export async function changeKind(id: string, kind: DocKind) { const u = await requireUser(); if (isKind(kind)) { forgetCv(u.id, id, kind); setDocKind(u.id, id, kind); if (kind === 'cv') { setDocLang(u.id, id, null); newCv(u.id, id) } promoteCv(u.id); setDocInfo(u.id, id, null); if (LEARNED.includes(kind)) requestRead(u.id, id, 'local') } revalidatePath('/', 'layout') }
 /** Le candidat préfère garder son PDF entier. */
 export async function keepWhole(part: string) { const u = await requireUser(); await rejoin(u.id, String(part)); revalidatePath('/', 'layout') }
 /** Le candidat nomme son fichier comme il veut : c'est le nom que la compagnie verra. */
 export async function renameDoc(id: string, label: string) { const u = await requireUser(), name = docLabel(label); if (name) setDocLabel(u.id, id, name); revalidatePath('/', 'layout') }
-export async function deleteDoc(id: string) { const u = await requireUser(); forgetCv(u.id, id); removeDoc(u.id, id); revalidatePath('/', 'layout') }
+export async function deleteDoc(id: string) { const u = await requireUser(); forgetCv(u.id, id); removeDoc(u.id, id); promoteCv(u.id); revalidatePath('/', 'layout') }
 
 /** Chaque champ est enregistré seul, par son chemin (« hours.mep.pic ») : une lecture en cours n'est pas écrasée. */
 export async function updateProfile(patch: Record<string, unknown>) {
@@ -144,6 +146,8 @@ export async function updateMails(mails: Record<string, Mail>, keep = false) {
   if (keep && list[0]) keepChoices(u.id, list[0].mail, langOf(list[0].offer.country))
   revalidatePath('/', 'layout')
 }
+/** Ces e-mails suivent de nouveau le modèle. */
+export async function resetMails(ids: string[]) { const u = await requireUser(); for (const id of ids.slice(0, 1000).map(String)) if (id && id !== 'en') saveMail(u.id, id, null); revalidatePath('/', 'layout') }
 
 /** Une compagnie saisie par le candidat, ou plusieurs de l'annuaire, avec l'e-mail qu'il vient de composer. */
 export async function prepareMails(who: { name: string; code: string; country: string; email: string } | string[], mails: Partial<Record<Lang, Mail>>, opts: { /** Garder ces cases pour la suite. */ keep: boolean; /** Mettre tout de suite les e-mails dans ses brouillons. */ draft: boolean }): Promise<{ error?: string; added: number; drafted: number }> {
@@ -237,29 +241,34 @@ export async function useOwnCv() { const u = await requireUser(); for (const d o
 /** Style de la lettre. Sans style propre, elle prend celui du CV. */
 export async function designLetter(style: Style | null) { const u = await requireUser(); saveDesign(u.id, 'lettre', style && cleanStyle(style)); revalidatePath('/', 'layout') }
 
-/** Demande à l'IA des modifications pour ces offres. Seules celles où le candidat est éligible sont concernées. */
-export async function askTailoring(offerIds: string[]) {
-  const u = await requireUser(), profile = getProfile(u.id), lang = await getLang()
-  if (!aiReady() || !getCvs(u.id)['']) return
-  for (const id of offerIds) { const o = offerFor(u.id, id); if (o && evaluate(o, profile).state === 'eligible') requestProposal(u.id, id, lang) }
+/** Retient les offres cochées. Ce qui a déjà été choisi pour elles est gardé. */
+function keepPicks(userId: string, offerIds: string[]) {
+  const old = getPicks(userId), ids = [...new Set(offerIds.slice(0, 1000).map(String))], cvs = getCvs(userId), profile = getProfile(userId), docs = listDocs(userId), mails = getMails(userId)
+  // Une offre ajoutée plus tard suit le choix déjà fait pour les autres.
+  const known = Object.values(old).map(p => p.cv), cv = known.includes('adapte') ? 'adapte' : known.includes('general') ? 'general' : ''
+  for (const id of ids) { const o = offerFor(userId, id); if (!old[id] && o && canApply(o, profile, docs, mails)) savePick(userId, id, { ...newPick, cv: cvs[id] ? 'main' : cv }) }
+  dropPicks(userId, Object.keys(old).filter(id => !ids.includes(id)))
+}
+export async function tick(offerIds: string[]) { const u = await requireUser(); keepPicks(u.id, offerIds); revalidatePath('/', 'layout') }
+/** Les offres cochées passent à la préparation. */
+export async function prepare(offerIds: string[], first?: string) {
+  const u = await requireUser(); keepPicks(u.id, offerIds)
+  revalidatePath('/', 'layout'); redirect(`/offres/envoi${first ? `?offre=${encodeURIComponent(first)}` : ''}`)
+}
+/** Un choix du candidat, pour une ou plusieurs compagnies. */
+export async function choose(patches: Record<string, Partial<Pick>>) {
+  const u = await requireUser(), old = getPicks(u.id)
+  for (const [id, patch] of Object.entries(patches ?? {}).slice(0, 1000)) if (old[id]) savePick(u.id, id, { ...old[id], ...cleanPatch(patch) })
   revalidatePath('/', 'layout')
 }
-/** Modifications proposées par le site, sans IA. Renvoie faux si le CV dit déjà tout ce que l'offre demande. */
-export async function suggestFor(offerId: string): Promise<boolean> {
-  const u = await requireUser(), offer = offerFor(u.id, offerId), cvs = getCvs(u.id), base = cvs[offerId] ?? await generalCv(u.id), p = getProfile(u.id); if (!offer || !base) return false
-  const found = suggest(offer, p, live(base, p), airlineNames(), await getT()); if (!found.edits.length && !found.note) return false
-  saveProposal(u.id, offerId, found); revalidatePath('/', 'layout'); return true
-}
-/** Le candidat garde les modifications qu'il a prises. Ce qu'il a refusé ne change rien : sans CV ou sans lettre, sa version actuelle reste. */
-export async function acceptProposal(offerId: string, cv: Cv | null, letter: string | null) {
-  const u = await requireUser()
-  if (getProposals(u.id)[offerId]?.status !== 'ready') return
-  if (cv) { dropOfferFile(u.id, offerId, 'cv'); saveCv(u.id, offerId, cleanCv(cv)) }
-  if (letter !== null) { dropOfferFile(u.id, offerId, 'lettre'); saveLetter(u.id, offerId, letter.slice(0, 20000)) }
-  dropProposal(u.id, offerId)
+export async function unpick(ids: string[]) { const u = await requireUser(); dropPicks(u.id, ids.map(String)); revalidatePath('/', 'layout') }
+/** L'IA relit les CV de ces compagnies. Ses modifications remplacent celles du site, et seront toutes à relire. */
+export async function askAi(ids: string[]) {
+  const u = await requireUser(), old = getPicks(u.id), lang = await getLang(); if (!aiReady()) return
+  for (const id of ids.slice(0, 200).map(String)) if (old[id] && offerFor(u.id, id)) { requestProposal(u.id, id, lang); savePick(u.id, id, { ...old[id], cv: 'adapte', taken: {}, texts: {}, seen: false }) }
   revalidatePath('/', 'layout')
 }
-export async function rejectProposal(offerId: string) { const u = await requireUser(); dropProposal(u.id, offerId); revalidatePath('/', 'layout') }
+export async function dropAi(id: string) { const u = await requireUser(), p = getPicks(u.id)[id]; dropProposal(u.id, id); if (p) savePick(u.id, id, { ...p, taken: {}, texts: {} }); revalidatePath('/', 'layout') }
 
 export async function sendInput(applicationId: string, input: LiveInput) {
   const u = await requireUser(), unit = (n: unknown) => typeof n === 'number' && n >= 0 && n <= 1
@@ -275,12 +284,9 @@ export async function apply(offerIds: string[], mandate: boolean, mode: MailMode
   // La page affichait un autre mode que le réglage actuel : rien ne part sur un malentendu.
   const box = getMailbox(u.id), now: MailMode = !box ? 'test' : box.live ? 'send' : 'draft'
   if (now !== mode) { revalidatePath('/', 'layout'); return 'Le réglage de ta boîte a changé entre-temps. Vérifie, puis renvoie.' }
-  const profile = getProfile(u.id), docs = listDocs(u.id), mails = getMails(u.id)
-  for (const id of offerIds) {
-    const offer = offerFor(u.id, id)
-    if (!offer || !canApply(offer, profile, docs, mails)) continue
-    createApplication(u.id, id, offer.email ? now : 'test')
-    dropProposal(u.id, id)
+  for (const x of (await readBatch(u.id, await getT(), offerIds.slice(0, 1000).map(String))).items) {
+    if (unread(x)) continue
+    settlePick(u.id, x); createApplication(u.id, x.id, x.email ? now : 'test'); dropProposal(u.id, x.id)
   }
   revalidatePath('/', 'layout')
   redirect('/candidatures')

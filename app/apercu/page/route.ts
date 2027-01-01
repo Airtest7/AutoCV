@@ -10,7 +10,7 @@ import { cleanStyle } from '../../../lib/style'
 export async function POST(req: Request) {
   const user = await currentUser(); if (!user) return new Response('Introuvable', { status: 404 })
   if (Number(req.headers.get('content-length') ?? 0) > 300_000) return new Response('Trop long', { status: 413 })
-  const b = (await req.json()) as Record<string, unknown>, style = cleanStyle(b.style), lang = b.lang === 'en' ? 'en' as const : 'fr' as const, to = lang === 'fr' ? 'Air Exemple' : 'Example Air', about = lang === 'fr' ? 'Copilote A320' : 'A320 First Officer'
+  const b = (await req.json()) as Record<string, unknown>, style = cleanStyle(b.style), lang = b.lang === 'en' ? 'en' as const : 'fr' as const, said = (v: unknown, or: string) => (typeof v === 'string' && v ? v.slice(0, 160) : or), to = said(b.to, lang === 'fr' ? 'Air Exemple' : 'Example Air'), about = said(b.about, lang === 'fr' ? 'Copilote A320' : 'A320 First Officer')
   // Le fichier du candidat, montré comme il partira.
   if (b.kind === 'piece') {
     const found = readDoc(user.id, String(b.id)); if (!found) return new Response('Introuvable', { status: 404 })

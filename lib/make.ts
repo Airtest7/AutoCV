@@ -6,8 +6,10 @@ import { RATINGS, type Metric, type Profile } from './types'
 
 /** CV et lettre écrits à partir du profil. Chaque phrase reprend une information du candidat : rien n'est inventé, rien n'est arrondi. */
 type Lang = 'fr' | 'en'
-export const num = (n: number, l: Lang) => n.toLocaleString(l === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 2 })
-const day = (iso: string, l: Lang, us = false) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(l === 'fr' ? 'fr-FR' : us ? 'en-US' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).replace(/^1 (?=\p{L})/u, l === 'fr' ? '1er ' : '1 ')
+// Créer un format coûte cher : chacun n'est créé qu'une fois.
+const NUM = { fr: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }), en: new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }) }, dayIn = (place: string) => new Intl.DateTimeFormat(place, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), DAY = { fr: dayIn('fr-FR'), us: dayIn('en-US'), en: dayIn('en-GB') }
+export const num = (n: number, l: Lang) => NUM[l].format(n)
+const day = (iso: string, l: Lang, us = false) => (Number.isNaN(Date.parse(`${iso}T12:00:00Z`)) ? iso : DAY[l === 'fr' ? 'fr' : us ? 'us' : 'en'].format(new Date(`${iso}T12:00:00Z`))).replace(/^1 (?=\p{L})/u, l === 'fr' ? '1er ' : '1 ')
 const both = (l: Lang, fr: string, en: string) => (l === 'fr' ? fr : en)
 /** Une valeur n'est donnée que si elle est sûre. */
 export const sure = (p: Profile, m: Metric) => { const h = hoursOf(p, m); return h && h.min === h.max && h.min > 0 ? h.min : null }

@@ -2,7 +2,7 @@
 // Il sert à entraîner et tester les agents sans jamais toucher une vraie compagnie.
 import { createServer, type IncomingMessage } from 'node:http'
 import { randomBytes } from 'node:crypto'
-import { offerById } from '../lib/offers'
+import { offerFor } from '../lib/db'
 import { createMailbox } from './mailbox'
 
 type State = { offer: string; email: string; data: Record<string, string> }
@@ -20,7 +20,7 @@ export function createTestSite() {
     return `<form method=post enctype=multipart/form-data>${input('CV', 'cv', 'file')}${input(fr ? 'Lettre de motivation' : 'Cover letter', 'lm', 'file')}${fr ? '' : input('What is your notice period?', 'notice')}<p><input type=checkbox id=ok name=ok required><label for=ok>${fr ? "J'accepte la politique de confidentialité" : 'I accept the privacy policy'} *</label></p><p><input type=checkbox id=news name=news><label for=news>Newsletter</label></p>${captcha ? robot : ''}<button>${fr ? 'Envoyer ma candidature' : 'Submit application'}</button></form>`
   }
   const server = createServer(async (req, res) => {
-    const [, id, view = ''] = new URL(req.url!, 'http://x').pathname.split('/'), offer = offerById(id)
+    const [, id, view = ''] = new URL(req.url!, 'http://x').pathname.split('/'), offer = offerFor('', id)
     if (!offer) { res.writeHead(404).end(); return }
     const fr = offer.country === 'FR', captcha = ['HU', 'PL'].includes(offer.country), sid = req.headers.cookie?.match(/ts=(\w+)/)?.[1] ?? '', s = sessions.get(sid)
     const html = (b: string, headers = {}) => res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...headers }).end(b)

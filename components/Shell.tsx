@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { logout } from '../app/actions'
-import { getProposals, listApplications } from '../lib/db'
+import { getPicks, listApplications } from '../lib/db'
 import { getT } from '../lib/lang'
 import { LangSwitch } from './Lang'
 import { Logo } from './Logo'
@@ -16,24 +16,24 @@ const ICONS: Record<At, string> = {
 const Icon = ({ at }: { at: At }) => <svg className="icone" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[at]} /></svg>
 
 export async function Shell({ userId, at, wide, children }: { userId: string; at: At; /** Éditeur avec aperçu à côté. */ wide?: boolean; children: ReactNode }) {
-  const t = await getT(), waiting = listApplications(userId).filter(a => a.status === 'needs_you' || a.status === 'drafted').length, toRead = Object.values(getProposals(userId)).filter(p => p.status === 'ready').length
+  const t = await getT(), waiting = listApplications(userId).filter(a => a.status === 'needs_you' || a.status === 'drafted').length, ticked = Object.keys(getPicks(userId)).length
   const badge = (n: number, what: string) => n > 0 && <span className="pastille" aria-label={`${n} ${what}`}>{n}</span>
   const link = (id: At, href: string, label: string, n = 0, what = '') => <Link href={href} aria-current={at === id ? 'page' : undefined}><Icon at={id} />{label}{badge(n, what)}</Link>
   const tab = (id: At, href: string, label: string, on: At[], n = 0, what = '') => <Link href={href} aria-current={on.includes(at) ? 'page' : undefined}><Icon at={id} /><span>{label}</span>{badge(n, what)}</Link>
-  const review = t('à relire', 'to review'), yours = t('en attente de toi', 'waiting for you'), out = <form action={logout}><button className="lien">{t('Se déconnecter', 'Sign out')}</button></form>
+  const review = t('offres en préparation', 'jobs in preparation'), yours = t('en attente de toi', 'waiting for you'), out = <form action={logout}><button className="lien">{t('Se déconnecter', 'Sign out')}</button></form>
   return (
     <div className="app">
       <aside className="menu">
         <Link className="marque" href="/dossier"><Logo size={32} /></Link>
         <nav aria-label={t('Principal', 'Main')}>
           <p>{t('Ton dossier', 'Your file')}</p>{link('pieces', '/dossier', t('Pièces', 'Documents'))}{link('profil', '/dossier/profil', t('Profil', 'Profile'))}{link('cv', '/dossier/cv', t('CV', 'Resume'))}{link('lettre', '/dossier/lettre', t('Lettre', 'Cover letter'))}
-          <p>{t('Postuler', 'Apply')}</p>{link('offres', '/offres', t('Offres', 'Jobs'), toRead, review)}{link('operateurs', '/offres/operateurs', t('Compagnies', 'Operators'))}{link('boite', '/offres/boite', t('E-mails', 'E-mails'))}{link('candidatures', '/candidatures', t('Suivi', 'Tracking'), waiting, yours)}
+          <p>{t('Postuler', 'Apply')}</p>{link('offres', '/offres', t('Offres', 'Jobs'), ticked, review)}{link('operateurs', '/offres/operateurs', t('Compagnies', 'Operators'))}{link('boite', '/offres/boite', t('E-mails', 'E-mails'))}{link('candidatures', '/candidatures', t('Suivi', 'Tracking'), waiting, yours)}
         </nav>
         <div className="bas-menu"><LangSwitch />{out}</div>
       </aside>
       <header className="barre"><Link className="marque" href="/dossier"><Logo size={28} /></Link><div className="fin"><LangSwitch />{out}</div></header>
       <main className={wide ? 'large' : undefined}>{children}</main>
-      <nav className="onglets-bas" aria-label={t('Principal', 'Main')}>{tab('pieces', '/dossier', t('Dossier', 'My file'), ['pieces', 'profil', 'cv', 'lettre'])}{tab('offres', '/offres', t('Offres', 'Jobs'), ['offres', 'operateurs', 'boite'], toRead, review)}{tab('candidatures', '/candidatures', t('Suivi', 'Tracking'), ['candidatures'], waiting, yours)}</nav>
+      <nav className="onglets-bas" aria-label={t('Principal', 'Main')}>{tab('pieces', '/dossier', t('Dossier', 'My file'), ['pieces', 'profil', 'cv', 'lettre'])}{tab('offres', '/offres', t('Offres', 'Jobs'), ['offres', 'operateurs', 'boite'], ticked, review)}{tab('candidatures', '/candidatures', t('Suivi', 'Tracking'), ['candidatures'], waiting, yours)}</nav>
     </div>
   )
 }

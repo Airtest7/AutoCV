@@ -17,6 +17,7 @@ type Sent = { key: number; name: string; state: 'envoi' | 'ok' | 'refuse' | 'per
 function Info({ d }: { d: Doc }) {
   const t = useT(), i = d.info, left = i?.expires ? Math.ceil((Date.parse(i.expires) - Date.now()) / 86_400_000) : 0
   if (d.made) return <span className="petit gris">{t('Créé ici, toujours à jour avec ton profil', 'Built here, always up to date with your profile')}</span>
+  if (d.kind === 'cv' && d.lang) return <span className="petit gris">{d.lang === 'en' ? t('Version anglaise, pour les compagnies qui recrutent en anglais', 'English version, for airlines that recruit in English') : t('Version française, pour les compagnies qui recrutent en français', 'French version, for airlines that recruit in French')}</span>
   const said = i ? [i.cls && t(`Classe ${i.cls}`, `Class ${i.cls}`), i.country && countryName(i.country, t.lang), i.level && t(`Niveau ${i.level}`, `Level ${i.level}`), i.hours && `${t.n(i.hours)} h`, ...(i.names ?? [])].filter(Boolean).join(', ') : ''
   if (!said && !i?.expires) return null
   return <span className="petit gris">{said}{said && i?.expires && ', '}{i?.expires && <span className={left < 0 ? 'date-ko' : left < 60 ? 'date-bientot' : ''}>{left < 0 ? t(`expiré depuis le ${t.date(i.expires)}`, `expired on ${t.date(i.expires)}`) : t(`valable jusqu’au ${t.date(i.expires)}`, `valid until ${t.date(i.expires)}`)}</span>}</span>

@@ -6,6 +6,7 @@ import operators from './operators.json'
 import { companyKey, mergeCompanies, type Company } from './contacts'
 import { dataDir, decrypt, encrypt, sitePassword } from './crypto'
 import type { Cv } from './cv'
+import { newPick, type Pick as OfferPick } from './batch-parts'
 import { countryName } from './geo'
 import type { Mail } from './mail'
 import { offerById } from './offers'
@@ -34,6 +35,7 @@ export function db() {
     CREATE TABLE IF NOT EXISTS cvs (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
     CREATE TABLE IF NOT EXISTS designs (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, kind TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, kind));
     CREATE TABLE IF NOT EXISTS proposals (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, status TEXT NOT NULL, body TEXT, error TEXT, PRIMARY KEY (user_id, offer_id));
+    CREATE TABLE IF NOT EXISTS picks (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
     CREATE TABLE IF NOT EXISTS live (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, frame BLOB NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS live_inputs (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications ON DELETE CASCADE, input TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS reads (doc_id TEXT PRIMARY KEY REFERENCES documents ON DELETE CASCADE, mode TEXT NOT NULL, status TEXT NOT NULL, filled INTEGER NOT NULL DEFAULT 0, error TEXT);
@@ -221,11 +223,16 @@ export function removeDoc(userId: string, id: string) {
 /** Nom d'un fichier personnel, repris comme nom de la pièce jointe. */
 export const setDocLabel = (userId: string, id: string, label: string) => { db().prepare("UPDATE documents SET label = ? WHERE id = ? AND user_id = ? AND kind = 'perso'").run(label, id, userId) }
 export const setDocInfo = (userId: string, id: string, info: DocInfo | null) => { db().prepare('UPDATE documents SET info = ? WHERE id = ? AND user_id = ?').run(info && Object.keys(info).length ? JSON.stringify(info) : null, id, userId) }
-export const setDocLang = (userId: string, id: string, lang: 'fr' | 'en') => { db().prepare('UPDATE documents SET lang = ? WHERE id = ? AND user_id = ?').run(lang, id, userId) }
+export const setDocLang = (userId: string, id: string, lang: 'fr' | 'en' | null) => { db().prepare('UPDATE documents SET lang = ? WHERE id = ? AND user_id = ?').run(lang, id, userId) }
 export const setDocKind = (userId: string, id: string, kind: DocKind) => { db().prepare('UPDATE documents SET kind = ? WHERE id = ? AND user_id = ?').run(kind, id, userId) }
+/** Second CV, dans une autre langue que le premier : il ne sert qu'aux compagnies qui recrutent dans cette langue. */
+export const isSecondCv = (d: Pick<Doc, 'kind' | 'offerId' | 'lang'>) => d.kind === 'cv' && !d.offerId && !!d.lang
 /** La version propre à l'offre passe avant celle du dossier ; à défaut, la plus récente. */
 export const pickDoc = (docs: Doc[], kind: DocKind, offerId: string) =>
-  docs.findLast(d => d.kind === kind && d.offerId === offerId) ?? docs.findLast(d => d.kind === kind && !d.offerId)
+  docs.findLast(d => d.kind === kind && d.offerId === offerId) ?? docs.findLast(d => d.kind === kind && !d.offerId && !isSecondCv(d))
+/** Le CV qui part pour une offre : celui déposé pour elle, celui dans sa langue, sinon le CV générique. */
+export const pickCv = (docs: Doc[], offerId: string, lang: 'fr' | 'en') =>
+  docs.findLast(d => d.kind === 'cv' && d.offerId === offerId) ?? docs.findLast(d => isSecondCv(d) && d.lang === lang) ?? pickDoc(docs, 'cv', offerId)
 
 /**
  * Lettre déposée en fichier, envoyée telle quelle. Un texte écrit pour cette offre passe avant le fichier général.
@@ -242,7 +249,7 @@ export function saveLetter(userId: string, offerId: string, body: string | null)
   else db().prepare('INSERT INTO letters VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, body)
 }
 
-// CV : offer_id '' contient le contenu du CV général, les autres sont des versions propres à une offre.
+// CV : offer_id '' contient le contenu du CV général, 'fr' ou 'en' celui du second CV, les autres sont des versions propres à une offre.
 export const getCvs = (userId: string): Record<string, Cv> =>
   Object.fromEntries((db().prepare('SELECT offer_id, body FROM cvs WHERE user_id = ?').all(userId) as Row[]).map(r => [r.offer_id, JSON.parse(r.body)]))
 export function saveCv(userId: string, offerId: string, cv: Cv | null) {
@@ -269,6 +276,11 @@ export function claimProposal() {
   return r ? { userId: r.user_id as string, offerId: r.offer_id as string, lang: ((r.body ? JSON.parse(r.body).lang : null) ?? 'fr') as 'fr' | 'en' } : null
 }
 export const finishProposal = (userId: string, offerId: string, p: Proposal | null, error: string | null) => { db().prepare("UPDATE proposals SET status = ?, body = ?, error = ? WHERE user_id = ? AND offer_id = ? AND status = 'running'").run(p ? 'ready' : 'error', p && JSON.stringify(p), error, userId, offerId) }
+
+// Offres cochées, avec ce que le candidat a décidé pour chacune. Elles restent là jusqu'à l'envoi.
+export const getPicks = (userId: string): Record<string, OfferPick> => Object.fromEntries((db().prepare('SELECT offer_id, body FROM picks WHERE user_id = ? ORDER BY at, rowid').all(userId) as Row[]).map(r => [r.offer_id, { ...newPick, ...JSON.parse(r.body) }]))
+export const savePick = (userId: string, offerId: string, p: OfferPick) => { db().prepare('INSERT INTO picks VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, JSON.stringify(p), now()) }
+export const dropPicks = (userId: string, ids: string[]) => { const q = db().prepare('DELETE FROM picks WHERE user_id = ? AND offer_id = ?'); for (const id of ids) q.run(userId, id) }
 
 // Vérification en direct : l'agent publie l'image de sa page, le candidat renvoie ses gestes.
 export type LiveInput = { t: 'click'; x: number; y: number } | { t: 'drag'; x: number; y: number; x2: number; y2: number } | { t: 'type'; text: string } | { t: 'key'; key: 'Enter' | 'Backspace' | 'Tab' } | { t: 'scroll'; dy: number }

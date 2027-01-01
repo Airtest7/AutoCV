@@ -2,8 +2,10 @@ import type { Cv, Section } from './cv'
 
 /** Une modification proposée pour une compagnie. Le candidat prend, corrige ou refuse chacune. */
 export type Edit = { id: string; at: 'headline' | 'summary' | 'section' | 'new' | 'order'; /** Section visée, d'après sa place dans le CV de départ. */ i?: number; title?: string; text?: string; order?: number[]; why: string; /** Nombres que le dossier ne contient pas : à relire avant d'accepter. */ warn?: string[] }
+/** Point demandé par l'annonce et rempli par le candidat. « said » : son CV le dit déjà. « by » : la modification qui l'ajoute. */
+export type Point = { label: string; said: boolean; by?: string }
 /** base : le CV de départ. Il n'est jamais modifié. */
-export type Proposal = { by: 'ia' | 'site'; base: Cv; edits: Edit[]; letter: { text: string; why: string; warn?: string[] } | null; /** À savoir avant de choisir. */ note?: string }
+export type Proposal = { points?: Point[]; by: 'ia' | 'site'; base: Cv; edits: Edit[]; letter: { text: string; why: string; warn?: string[] } | null; /** À savoir avant de choisir. */ note?: string }
 
 /** Le CV avec les seules modifications acceptées. */
 export function applyEdits(base: Cv, edits: Edit[]): Cv {
