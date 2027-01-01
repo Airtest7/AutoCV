@@ -13,10 +13,10 @@ import { emptyProfile, type Offer, type Profile } from './types'
 /** Ce que les réponses de l'accueil apprennent au profil. « Non » n'est retenu que pour ce qui a été demandé. */
 export const profileFrom = (a: Answers, p: Profile = emptyProfile): Profile => ({ ...p, licences: [{ type: a.licence, authority: a.authority }], totalHours: a.hours, ir: a.ir ? 'me' : 'none', mcc: a.mcc ? 'mcc' : 'none', atplTheory: a.licence === 'ATPL' || a.theory })
 
-// La page d'accueil est publique : le catalogue n'y est relu qu'une fois par minute.
+// La page d'accueil est publique : le catalogue n'y est relu qu'une fois par minute. Seules les offres vues ouvertes comptent, pas celles à confirmer.
 let memo: { at: number; offers: Offer[]; stats: { jobs: number; airlines: number; mails: number } } | null = null
 function open() {
-  if (!memo || Date.now() - memo.at > 60_000) { const all = catalog().filter(o => o.status !== 'fermee'), book = directory(); memo = { at: Date.now(), offers: all.filter(o => !o.live?.open && (!o.live || o.live.sure)), stats: { jobs: all.length, airlines: book.length, mails: book.filter(c => c.email).length } } }
+  if (!memo || Date.now() - memo.at > 60_000) { const all = catalog().filter(o => o.status !== 'fermee'), book = directory(); memo = { at: Date.now(), offers: all.filter(o => o.status === 'ouverte' && !o.live?.open && (!o.live || o.live.sure)), stats: { jobs: all.length, airlines: book.length, mails: book.filter(c => c.email).length } } }
   return memo
 }
 export const stats = () => open().stats
