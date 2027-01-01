@@ -1,4 +1,4 @@
-import { plainText, type Raw } from './posting'
+import { isPilotJob, plainText, type Raw } from './posting'
 
 /** Systèmes de recrutement que les compagnies utilisent. Chacun publie ses annonces sous une forme connue. */
 export type Ats = 'greenhouse' | 'lever' | 'smartrecruiters' | 'workable' | 'personio' | 'recruitee' | 'workday' | 'bamboohr' | 'breezy' | 'teamtailor' | 'pinpoint' | 'rippling' | 'paylocity' | 'icims' | 'ultipro' | 'oracle' | 'adp' | 'eures' | 'jobtech' | 'jobbank' | 'findajob' | 'page'
@@ -128,11 +128,15 @@ function longText(x: unknown, key = ''): string { return typeof x === 'string' ?
 
 const attr = (s: string) => s.replace(/&amp;/g, '&').replace(/&#0?38;/g, '&').replace(/&#x2f;/gi, '/')
 /** Liens d'une page, avec leur texte. */
+const VAGUE = /^(?:(?:view |see |more |job |full )*details?|(?:read|learn|see|find out|view) more|more(?: info(?:rmation)?)?|apply(?: now| here| online)?|view(?: job| position| vacancy)?|en savoir plus|voir(?: l'offre| plus)?|postuler|mehr(?: erfahren| infos)?|ver m[aá]s|info)[ .»>…]*$/i
 export function links(html: string, base: string): { url: string; text: string }[] {
   const out: { url: string; text: string }[] = []
   for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     const href = m[1].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i), raw = attr((href?.[1] ?? href?.[2] ?? href?.[3] ?? '').trim()); if (!raw || /^(?:#|mailto:|tel:|javascript:)/i.test(raw)) continue
-    try { const url = new URL(raw, base); if (/^https?:$/.test(url.protocol)) out.push({ url: url.href.replace(/^http:/, 'https:'), text: (plainText(m[2]).split('\n').find(l => /[a-z]{3}/i.test(l)) ?? m[1].match(/(?:aria-label|title)="([^"]+)"/i)?.[1] ?? '').slice(0, 180) }) } catch { /* adresse mal formée */ }
+    let text = (plainText(m[2]).split('\n').find(l => /[a-z]{3}/i.test(l)) ?? m[1].match(/(?:aria-label|title)="([^"]+)"/i)?.[1] ?? '').slice(0, 180)
+    // « Details », « Apply now » : le titre du poste est celui écrit juste au-dessus du lien.
+    if (VAGUE.test(text.trim())) { const above = html.slice(Math.max(0, m.index - 2500), m.index), from = above.toLowerCase().lastIndexOf('</a>'), near = [...above.slice(from < 0 ? 0 : from).matchAll(/<(h[1-6]|strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(h => plainText(h[2]).replace(/\s+/g, ' ').trim()).filter(h => h.length > 4 && h.length < 120); text = near.find(isPilotJob) ?? text }
+    try { const url = new URL(raw, base); if (/^https?:$/.test(url.protocol)) out.push({ url: url.href.replace(/^http:/, 'https:'), text }) } catch { /* adresse mal formée */ }
   }
   return out
 }

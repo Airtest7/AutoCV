@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { refusal } from '../agent/recheck'
+import { links } from '../lib/ats'
 import { catalog } from '../lib/catalog'
 import { openCall } from '../lib/contacts'
 import { isFactory, isHiring, isOpening, isSchool, verdict } from '../lib/judge'
@@ -87,4 +88,12 @@ test('les pages rangées avant ce tri sont relues une fois, sans perdre celles q
   // Une offre retirée à tort par un tri plus ancien revient ; celle d'une école, non.
   const old = { ...o('tort'), live: { ...o('tort').live!, judged: 1 } }; db.savePostings('t', 't', [old, { ...o('ecole2'), live: { ...o('ecole2').live!, judged: 1 } }]); db.dropPosting('tort'); db.dropPosting('ecole2')
   assert.equal((await recheckPages(null, { read })).revived, 1); assert.ok(db.listPostings().some(x => x.id === 'tort')); asked.length = 0; await recheckPages(null, { read }); assert.ok(!asked.some(u => /tort|ecole/.test(u)))
+})
+test('« Details » prend le titre du poste écrit au-dessus, et une page HOP ne compte qu’une fois', () => {
+  const html = '<h3>A330 First Officer</h3><p>Cargo flying operation</p><a href="/careers-a330fo">Details</a><h3>Senior Quality Engineer</h3><a href="/careers-qa">Details</a><a href="/about">Learn more</a>'
+  assert.deepEqual(links(html, 'https://x.hk/current-openings').map(l => l.text), ['A330 First Officer', 'Details', 'Learn more'])
+  const base = { place: 'France', country: 'FR', checkedAt: '2027-01-01', criteria: [], documents: ['cv' as const], code: 'HOP' }, mine: Offer = { ...base, id: 'fiche', airline: 'HOP!', title: 'Officier pilote de ligne', titleEn: 'First Officer', url: 'https://www.hop.fr/en/recrutement-pilote-hop/', status: 'a_confirmer' }, found: Offer = { ...base, id: 'vue', airline: 'Air France HOP', title: 'HOP! Officier Pilote de Ligne', titleEn: 'HOP! Officier Pilote de Ligne', url: 'https://www.hop.fr/en/recrutement-pilote-hop/', status: 'ouverte', live: { seat: 'fo', sure: true } }
+  assert.deepEqual(catalog([found], [mine]).map(o => [o.id, o.status]), [['fiche', 'ouverte']])
+  const faq = `<h1>Pilots</h1><p>${'We are recruiting pilots. Apply now with your CV and licence. Full-time. '.repeat(6)} If the system shows full, there are no slots available.</p>`
+  assert.equal(openCall(faq, 'https://x.com/pilot-jobs'), 'ouvert'); assert.equal(openCall(faq.replace('no slots', 'currently no open pilot positions'), 'https://x.com/pilot-jobs'), 'ferme')
 })

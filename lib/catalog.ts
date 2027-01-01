@@ -8,9 +8,11 @@ import { implied } from './profile'
 import type { Criterion, Offer, Profile } from './types'
 
 const key = (s: string) => s.toLowerCase().replace(/\b(airlines?|airways|aviation|air lines)\b/g, '').replace(/[^a-z0-9]/g, '') || s.toLowerCase()
+/** Une page, sans sa langue ni ses paramètres. */
+const page = (u: string) => u.toLowerCase().replace(/^https?:\/\/(?:www\.)?/, '').replace(/([/?&=])(?:en|fr|de|es|it|pt|nl|pl)(?:-[a-z]{2})?(?=[/&#]|$)/g, '$1').replace(/(?:lang|locale|language)=[^&#]*/g, '').replace(/[/?&#]+$/, '')
 /** La même annonce, relevée deux fois : même titre chez la même compagnie, ou la même page dans une autre langue. */
 function single(list: Offer[]): Offer[] {
-  const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ''), page = (u: string) => u.toLowerCase().replace(/^https?:\/\/(?:www\.)?/, '').replace(/([/?&=])(?:en|fr|de|es|it|pt|nl|pl)(?:-[a-z]{2})?(?=[/&#]|$)/g, '$1').replace(/(?:lang|locale|language)=[^&#]*/g, '').replace(/[/?&#]+$/, '')
+  const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
   const seen = new Map<string, number>(), out: Offer[] = [], worth = (o: Offer) => o.criteria.length + (o.live?.sure ? 10 : 0)
   for (const o of list) {
     // « Air Exemple » et « flyAir Exemple » sont la même compagnie. Le numéro d'une annonce la suit d'une adresse à l'autre.
@@ -33,7 +35,7 @@ export function catalog(found = listPostings(), fixed = OFFERS): Offer[] {
   const live = single(found.filter(o => !o.live?.open || opened.get(who(o)) === o))
   const used = new Set<string>(), out: Offer[] = []
   for (const o of fixed) {
-    const plane = findAircraft(o.titleEn || o.title)?.name, twins = live.filter(l => key(l.airline) === key(o.airline) && l.country === o.country && seat(l) === seat(o) && (!plane || !l.live?.plane || l.live.plane === plane))
+    const plane = findAircraft(o.titleEn || o.title)?.name, twins = live.filter(l => ((page(l.url) === page(o.url) && (key(l.airline).includes(key(o.airline)) || key(o.airline).includes(key(l.airline)))) || (key(l.airline) === key(o.airline) && l.country === o.country)) && seat(l) === seat(o) && (!plane || !l.live?.plane || l.live.plane === plane))
     // Plusieurs annonces précises valent mieux qu'une fiche générale ; une seule confirme la fiche, dont les critères sont vérifiés.
     if (twins.length > 1) continue
     if (twins.length === 1) { used.add(twins[0].id); out.push({ ...o, status: 'ouverte', url: twins[0].url, checkedAt: twins[0].checkedAt, live: { ...twins[0].live!, sure: true, guess: undefined, checked: true } }) } else out.push(o)
