@@ -29,7 +29,8 @@ export const DOC_KINDS = {
   cv: 'CV', lettre: 'Lettre de motivation', licence: 'Licence', medical: 'Certificat médical classe 1',
   carnet: 'Carnet de vol', mcc: 'Attestation MCC', uprt: 'Attestation UPRT', atpl: 'Résultats ATPL théorique',
   passeport: 'Passeport', ecole: "Rapport de l'école", anglais: "Niveau d'anglais", diplome: 'Diplôme',
-  recommandation: 'Lettres de recommandation', autre: 'À classer',
+  heures: "Attestation d'heures", qualification: 'Qualification de type', incident: 'Attestation sans accident ni incident',
+  recommandation: 'Lettres de recommandation', travail: 'Visa ou permis de travail', casier: 'Casier judiciaire', photo: "Photo d'identité", autre: 'À classer',
 } as const
 export type DocKind = keyof typeof DOC_KINDS
 

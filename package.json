@@ -4,11 +4,11 @@
   "description": "Un dossier, toutes les candidatures pilote.",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "web": "next dev -p 3000",
+    "web": "next dev -H localhost -p 3000",
     "worker": "tsx agent/worker.ts",
     "testsite": "tsx testsite/server.ts",
     "build": "next build",
-    "start": "next start -p 3000",
+    "start": "next start -H localhost -p 3000",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

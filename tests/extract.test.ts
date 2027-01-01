@@ -5,7 +5,7 @@ import { classify, mergeProfile, pdfText, readCv, sniff } from '../lib/extract'
 import { emptyProfile } from '../lib/types'
 
 test('les pièces sont rangées par nom puis par contenu', () => {
-  const names = { 'CV_Lea_Martin.pdf': 'cv', 'lettre-motivation.pdf': 'lettre', 'Class 1 medical.pdf': 'medical', 'APS_MCC_certificate.pdf': 'mcc', 'logbook-2026.pdf': 'carnet', 'Licence FCL.jpg': 'licence', 'passeport.png': 'passeport', 'IMG_2231.jpg': 'autre' }
+  const names = { 'CV_Lea_Martin.pdf': 'cv', 'lettre-motivation.pdf': 'lettre', 'Class 1 medical.pdf': 'medical', 'APS_MCC_certificate.pdf': 'mcc', 'logbook-2026.pdf': 'carnet', 'Licence FCL.jpg': 'licence', 'passeport.png': 'passeport', 'type-rating-A320.pdf': 'qualification', 'casier_judiciaire.pdf': 'casier', 'attestation-heures.pdf': 'heures', 'IMG_2231.jpg': 'autre' }
   for (const [n, k] of Object.entries(names)) assert.equal(classify(n, ''), k, n)
   assert.equal(classify('scan.pdf', 'MEDICAL CERTIFICATE CLASS 1'), 'medical')
 })

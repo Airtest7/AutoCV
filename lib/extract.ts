@@ -18,6 +18,8 @@ export function sniff(d: Buffer) {
 
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const NAME_RULES: [DocKind, RegExp][] = [
+  ['incident', /incident|accident/], ['casier', /casier|criminal|police (check|certificate)/], ['travail', /\bvisa\b|permis de travail|work permit|titre de sejour/],
+  ['qualification', /type rating|qualification de type/], ['heures', /attestation.*heures|hours? (certificate|statement)/], ['photo', /photo d ?identite|passport photo|\bportrait\b/],
   ['recommandation', /recommand|recommend|reference/], ['lettre', /motivation|cover|\blm\b|lettre/], ['ecole', /school|ecole|head of training|\bht\b.*report|rapport|training report/],
   ['cv', /\bcv\b|curriculum|resume/], ['medical', /medical|\bmed\b|classe? ?1|class ?1/], ['uprt', /uprt/], ['mcc', /\bmcc\b|\baps\b|\bjoc\b/],
   ['carnet', /carnet|log ?book/], ['atpl', /atpl/], ['anglais', /toeic|toefl|ielts|fcl ?055|english|anglais|\belp\b/], ['passeport', /passe?port/],

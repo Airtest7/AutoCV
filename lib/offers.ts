@@ -92,7 +92,7 @@ export const OFFERS: Offer[] = [
       { t: 'anyOf', label: '1 000 h de vol, ou 250 h avec la nationalité panaméenne', options: [
         [{ t: 'hours', min: 1000 }], [{ t: 'nationality', any: ['PA'], label: '' }, { t: 'hours', min: 250 }]] },
     ],
-    documents: ['cv', 'licence', 'medical', 'carnet', 'passeport', 'recommandation'], note: 'Une attestation sans incident ni accident de ton autorité est aussi demandée.',
+    documents: ['cv', 'licence', 'medical', 'carnet', 'passeport', 'incident', 'recommandation'],
   },
   {
     id: 'binter-piloto', code: 'IBB', airline: 'Binter', title: 'Pilote', titleEn: 'Pilot', place: 'Îles Canaries', country: 'ES', checkedAt, status: 'fermee',

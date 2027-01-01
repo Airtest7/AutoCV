@@ -81,7 +81,8 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .envoi label { display: flex; gap: 12px; flex: 1; font-size: .875rem; cursor: pointer; align-items: center; }
 
 /* Dossier */
-.dossier { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; align-items: start; }
+.tete.suite { margin-top: 56px; margin-bottom: 20px; } .tete.suite h2 { font-size: 1.375rem; }
+.profil { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 .panneau { background: var(--papier); border: 1px solid var(--trait); border-radius: 4px; padding: 24px; }
 .panneau > h2 { margin-bottom: 16px; }
 .pile { display: grid; gap: 24px; min-width: 0; }
@@ -89,11 +90,18 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .depot:hover, .depot.dessus { border-color: var(--route); background: #fdf3f8; }
 .depot:focus-within { outline: 3px solid var(--route); outline-offset: 2px; }
 .depot strong { font-size: 1.25rem; }
-.pieces li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--trait); align-items: center; }
-.pieces li:first-child { border-top: 0; padding-top: 0; }
-.pieces a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pieces select { grid-column: 1; max-width: 100%; min-height: 36px; border: 1px solid var(--trait); border-radius: 3px; background: var(--papier); font-size: .875rem; padding: 4px 8px; }
-.pieces .lien { grid-column: 2; grid-row: 1 / 3; font-size: .875rem; }
+.depot { grid-template-columns: 1fr; padding: 32px 24px; }
+.bilan { display: grid; gap: 10px; }
+.jauge { height: 8px; border-radius: 4px; background: #cfdce5; overflow: hidden; } .jauge i { display: block; height: 100%; background: var(--ok); }
+.casiers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.casier { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 14px 16px; background: var(--papier); border: 1px solid var(--trait); border-left: 6px solid var(--trait-fort); border-radius: 3px; align-content: center; }
+.casier.ok { border-left-color: var(--ok); } .casier.attente { border-left-color: #d08a1e; } .casier.dessus { border-color: var(--route); background: #fdf3f8; }
+.casier > div:first-child { min-width: 0; }
+.casier b { display: block; }
+.fichiers { grid-column: 1 / -1; display: grid; gap: 4px; }
+.fichiers li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; font-size: .9375rem; }
+.fichiers a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fichiers select { max-width: 170px; min-height: 36px; border: 1px solid var(--trait-fort); border-radius: 3px; background: var(--papier); font-size: .875rem; padding: 4px 8px; }
 .grille { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 legend { padding: 0; margin-bottom: 4px; }
 .large { grid-column: 1 / -1; }
@@ -115,7 +123,7 @@ legend { padding: 0; margin-bottom: 4px; }
 .test { padding: 12px 16px; margin-bottom: 24px; border: 1px solid var(--trait-fort); border-radius: 4px; font-size: .9375rem; }
 
 @media (max-width: 860px) {
-  .dossier, .accueil { grid-template-columns: minmax(0, 1fr); }
+  .profil, .casiers, .accueil { grid-template-columns: minmax(0, 1fr); }
   .accueil { gap: 40px; padding-top: 40px; }
   .accueil .strips { display: none; }
   .accueil .intro { margin-bottom: 0; }
@@ -129,5 +137,6 @@ legend { padding: 0; margin-bottom: 4px; }
   .rang > * { padding: 10px 12px; } .code { font-size: 1.0625rem; }
   .rang .cote { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--trait); justify-content: space-between; }
   .envoi > div { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 16px; }
+  .fichiers li { grid-template-columns: minmax(0, 1fr) auto; } .fichiers a { grid-column: 1 / -1; } .fichiers select { max-width: 100%; }
   .panneau { padding: 20px 16px; } .grille { grid-template-columns: minmax(0, 1fr); }
 }

@@ -15,7 +15,8 @@ export const questionKey = (label: string) => plain(label).replace(/[^a-z0-9]+/g
 
 const FILES: [DocKind, RegExp][] = [
   ['lettre', /cover|motivation/], ['cv', /\bcv\b|curriculum|resume|lebenslauf/], ['medical', /medical/], ['carnet', /log ?book|carnet/], ['mcc', /\bmcc\b/], ['uprt', /uprt/],
-  ['ecole', /school|ecole|training report/], ['atpl', /atpl/], ['passeport', /passport|passeport|reisepass|pasaporte/], ['anglais', /toeic|toefl|ielts|english|anglais/],
+  ['ecole', /school|ecole|training report/], ['atpl', /atpl/], ['passeport', /passport(?! photo)|passeport|reisepass|pasaporte/], ['anglais', /toeic|toefl|ielts|english|anglais/],
+  ['incident', /incident|accident/], ['qualification', /type rating|qualification de type/], ['travail', /work permit|\bvisa\b|permis de travail/], ['casier', /criminal|casier/], ['photo', /photo/],
   ['recommandation', /recommend|recommand/], ['diplome', /diplom|degree/], ['licence', /licen[cs]e|lizenz|licencia/],
 ]
 const yes = /^(oui|yes|ja|si|true|1)$/, no = /^(non|no|nein|false|0)$/

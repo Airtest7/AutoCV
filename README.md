@@ -24,6 +24,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `app`, `components` | Pages et interface |
 | `lib/offers.ts` | Offres et critères, avec la page officielle et la date de relevé |
 | `lib/eligibility.ts` | Moteur d'éligibilité |
+| `lib/checklist.ts` | Liste guidée des pièces, et quelles compagnies s'en servent |
 | `lib/extract.ts` | Tri des pièces et lecture du CV |
 | `agent/fields.ts` | Association entre les champs d'un formulaire et le profil |
 | `agent/run.ts` | Parcours d'un site carrière |
