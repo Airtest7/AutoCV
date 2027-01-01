@@ -1,7 +1,7 @@
 import { Offers, type OfferView } from '../../components/Offers'
 import { OffersHead, Shell, TestMode } from '../../components/Shell'
 import { requireUser } from '../../lib/auth'
-import { getCvs, getLetters, getMails, getProfile, getProposals, listApplications, listContacts, listDocs, pickDoc } from '../../lib/db'
+import { getCvs, getLetters, getMailbox, getMails, getProfile, getProposals, listApplications, listContacts, listDocs, offerFor, pickDoc } from '../../lib/db'
 import { evaluate } from '../../lib/eligibility'
 import { generalCv } from '../../lib/general-cv'
 import { letterFor, letterLang } from '../../lib/letter'
@@ -11,8 +11,8 @@ import { missingDocs } from '../../lib/ready'
 import { aiReady } from '../../lib/tailor'
 
 export default async function Page() {
-  const user = await requireUser(), profile = getProfile(user.id), docs = listDocs(user.id), letters = getLetters(user.id), cvs = getCvs(user.id), proposals = getProposals(user.id), mails = getMails(user.id)
-  const done = new Set(listApplications(user.id).map(a => a.offerId))
+  const user = await requireUser(), profile = getProfile(user.id), docs = listDocs(user.id), letters = getLetters(user.id), cvs = getCvs(user.id), proposals = getProposals(user.id), mails = getMails(user.id), box = getMailbox(user.id), from = box?.live ? box.address : null
+  const done = new Set(listApplications(user.id).filter(a => !(from && !a.real && a.status !== 'queued' && a.status !== 'running' && offerFor(user.id, a.offerId)?.email)).map(a => a.offerId))
   const views: OfferView[] = [...OFFERS, ...listContacts(user.id)].map(o => {
     const verdict = evaluate(o, profile), missing = missingDocs(o, profile, docs, mails)
     const file = pickDoc(docs, 'cv', o.id)
@@ -23,5 +23,5 @@ export default async function Page() {
       email: o.email, own: o.own, mail: o.email ? mailFor(mails, o, profile) : null, ownMail: o.id in mails, lines: o.email ? mailLines(profile, letterLang(o)) : [], asked: o.own ? [] : o.documents,
     }
   })
-  return <Shell userId={user.id} at="offres"><Offers offers={views} base={await generalCv(user.id)} ai={aiReady()} have={[...new Set(docs.filter(d => !d.offerId).map(d => d.kind))]} test={<><OffersHead at="offres" /><TestMode /></>} /></Shell>
+  return <Shell userId={user.id} at="offres"><Offers real={!!from} offers={views} base={await generalCv(user.id)} ai={aiReady()} have={[...new Set(docs.filter(d => !d.offerId).map(d => d.kind))]} test={<><OffersHead at="offres" /><TestMode from={from} /></>} /></Shell>
 }

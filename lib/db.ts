@@ -32,9 +32,12 @@ export function db() {
     CREATE TABLE IF NOT EXISTS reads (doc_id TEXT PRIMARY KEY REFERENCES documents ON DELETE CASCADE, mode TEXT NOT NULL, status TEXT NOT NULL, filled INTEGER NOT NULL DEFAULT 0, error TEXT);
     CREATE TABLE IF NOT EXISTS contacts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, name TEXT NOT NULL, code TEXT NOT NULL, country TEXT NOT NULL, email TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (user_id, email));
     CREATE TABLE IF NOT EXISTS mails (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, offer_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (user_id, offer_id));
+    CREATE TABLE IF NOT EXISTS mailboxes (user_id TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE, address TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, login TEXT NOT NULL, secret BLOB NOT NULL, live INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sent (application_id TEXT PRIMARY KEY REFERENCES applications ON DELETE CASCADE, body BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS answers (user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (user_id, key));
   `)
+  // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
+  try { handle.exec('ALTER TABLE applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0') } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
   return handle
 }
 const now = () => new Date().toISOString()
@@ -86,6 +89,18 @@ export function saveMail(userId: string, offerId: string, mail: Mail | null) {
   if (mail === null) db().prepare('DELETE FROM mails WHERE user_id = ? AND offer_id = ?').run(userId, offerId)
   else db().prepare('INSERT INTO mails VALUES (?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(userId, offerId, JSON.stringify(mail))
 }
+
+// Boîte du candidat. Le mot de passe est chiffré et ne quitte le serveur que vers cette boîte.
+export type Mailbox = { address: string; host: string; port: number; login: string; password: string; live: boolean }
+export function getMailbox(userId: string): Mailbox | null {
+  const r = db().prepare('SELECT * FROM mailboxes WHERE user_id = ?').get(userId) as Row | undefined
+  return r ? { address: r.address, host: r.host, port: r.port, login: r.login, password: decrypt(Buffer.from(r.secret)).toString(), live: !!r.live } : null
+}
+/** Une boîte nouvellement reliée n'envoie rien de réel tant que le candidat ne l'active pas. */
+export const saveMailbox = (userId: string, b: Omit<Mailbox, 'live'>) => { db().prepare('INSERT OR REPLACE INTO mailboxes VALUES (?,?,?,?,?,?,0)').run(userId, b.address, b.host, b.port, b.login, encrypt(Buffer.from(b.password))) }
+export const setMailboxLive = (userId: string, live: boolean) => { db().prepare('UPDATE mailboxes SET live = ? WHERE user_id = ?').run(live ? 1 : 0, userId) }
+export const dropMailbox = (userId: string) => { db().prepare('DELETE FROM mailboxes WHERE user_id = ?').run(userId) }
+
 export type SentMail = { to: string; replyTo: string; subject: string; body: string; files: string[] }
 export const keepSent = (applicationId: string, m: SentMail) => { db().prepare('INSERT INTO sent VALUES (?,?) ON CONFLICT DO UPDATE SET body = excluded.body').run(applicationId, encrypt(Buffer.from(JSON.stringify(m)))) }
 export const getSent = (userId: string): Record<string, SentMail> =>
@@ -162,13 +177,15 @@ export const closeLive = (id: string) => { db().prepare('DELETE FROM live_inputs
 export function listApplications(userId: string): Application[] {
   const events = db().prepare('SELECT at, message FROM events WHERE application_id = ? ORDER BY id')
   return (db().prepare('SELECT * FROM applications WHERE user_id = ? ORDER BY created_at DESC, rowid DESC').all(userId) as Row[]).map(r => ({
-    id: r.id, offerId: r.offer_id, status: r.status, asks: JSON.parse(r.asks), reference: r.reference, uncertain: r.status === 'needs_you' && !!r.submit_started,
+    id: r.id, offerId: r.offer_id, status: r.status, asks: JSON.parse(r.asks), reference: r.reference, real: !!r.real, uncertain: r.status === 'needs_you' && !!r.submit_started,
     createdAt: r.created_at, updatedAt: r.updated_at, events: (events.all(r.id) as Row[]).map(e => ({ at: e.at, message: e.message })),
   }))
 }
-export function createApplication(userId: string, offerId: string) {
+export function createApplication(userId: string, offerId: string, real = false) {
   const id = randomUUID(), t = now()
-  const res = db().prepare("INSERT INTO applications (id, user_id, offer_id, status, mandate_at, created_at, updated_at) VALUES (?,?,?,'queued',?,?,?) ON CONFLICT DO NOTHING").run(id, userId, offerId, t, t, t)
+  // Un essai terminé laisse la place à l'envoi réel.
+  if (real) db().prepare("DELETE FROM applications WHERE user_id = ? AND offer_id = ? AND real = 0 AND status NOT IN ('queued','running')").run(userId, offerId)
+  const res = db().prepare("INSERT INTO applications (id, user_id, offer_id, status, mandate_at, created_at, updated_at, real) VALUES (?,?,?,'queued',?,?,?,?) ON CONFLICT DO NOTHING").run(id, userId, offerId, t, t, t, real ? 1 : 0)
   if (res.changes) logEvent(id, 'Candidature confiée à un agent')
 }
 export const logEvent = (id: string, message: string) => { db().prepare('INSERT INTO events (application_id, at, message) VALUES (?,?,?)').run(id, now(), message) }
@@ -193,10 +210,10 @@ export function settleSubmission(userId: string, id: string, arrived: boolean) {
   if (r.changes) logEvent(id, arrived ? 'Envoi confirmé par toi' : 'Envoi à refaire, à ta demande')
 }
 
-export type Job = { id: string; userId: string; offerId: string }
+export type Job = { id: string; userId: string; offerId: string; real: boolean }
 export function claimJob(): Job | null {
-  const r = db().prepare("UPDATE applications SET status = 'running', updated_at = ? WHERE id = (SELECT id FROM applications WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1) AND status = 'queued' RETURNING id, user_id, offer_id").get(now()) as Row | undefined
-  return r ? { id: r.id, userId: r.user_id, offerId: r.offer_id } : null
+  const r = db().prepare("UPDATE applications SET status = 'running', updated_at = ? WHERE id = (SELECT id FROM applications WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1) AND status = 'queued' RETURNING id, user_id, offer_id, real").get(now()) as Row | undefined
+  return r ? { id: r.id, userId: r.user_id, offerId: r.offer_id, real: !!r.real } : null
 }
 /** Après un arrêt brutal : on reprend ce qui n'était pas parti, on signale ce qui l'était peut-être. */
 export function recoverJobs() {

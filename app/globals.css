@@ -155,3 +155,4 @@ dialog.feuille::backdrop { background: rgb(0 0 0 / .35); }
 /* E-mail et annuaire */
 .courriel textarea { min-height: 260px; } .courriel .champ :is(input, textarea), .recherche .champ :is(input, select), .feuille .corps > .pile > .champ select { background: var(--carte); } .recherche { margin-bottom: 20px; } .recherche .champ :is(input, select) { border-color: #d2d2d7; }
 .texte { white-space: pre-wrap; overflow-wrap: anywhere; }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; }

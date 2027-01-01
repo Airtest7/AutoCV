@@ -123,6 +123,6 @@ export type Ask =
 export type Application = {
   id: string; offerId: string; status: AppStatus; asks: Ask[]; reference: string | null
   /** L'envoi avait commencé quand l'agent s'est arrêté. */
-  uncertain: boolean
+  real: boolean; uncertain: boolean
   createdAt: string; updatedAt: string; events: { at: string; message: string }[]
 }

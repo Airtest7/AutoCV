@@ -13,7 +13,9 @@ npm run dev
 
 Ouvre http://localhost:3000. La commande lance trois programmes : le site, l'agent, et un site carrière de test (port 4100) avec sa boîte e-mail de test (port 4125).
 
-**Mode test.** Les agents ne postulent que sur le site de test, et les e-mails n'arrivent que dans la boîte de test. Aucune compagnie ne reçoit de dossier. La cible est choisie dans `agent/process.ts`, et dans `agent/mail.ts` pour les e-mails.
+**Mode test.** Les agents ne remplissent que les formulaires du site de test (cible dans `agent/process.ts`). Les e-mails arrivent dans la boîte de test, sauf si le candidat relie sa boîte et active les envois réels dans « Ma boîte ». Ils partent alors vraiment chez les opérateurs cochés, un par un.
+
+**Boîte du candidat.** Gmail, iCloud et Yahoo demandent un mot de passe d'application. Les autres fournisseurs se règlent à la main (serveur SMTP, port 465 ou 587). Outlook, Hotmail et Live ne sont pas pris en charge : Microsoft exige OAuth.
 
 **Lecture automatique.** Un CV, un carnet ou un certificat médical lisible remplit le profil. La lecture (texte du PDF, sinon OCR) se fait sur la machine. Une valeur saisie par le candidat n'est jamais remplacée. Un carnet manuscrit ou en tableau demande l'IA, donc une clé.
 
@@ -33,6 +35,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | `lib/profile.ts` | Calcul des heures (ME, SE, CS-23, CS-25) et cohérence |
 | `lib/extract.ts`, `lib/read.ts`, `lib/ocr.ts`, `agent/read.ts` | Tri des pièces et lecture automatique |
 | `lib/mail.ts`, `agent/mail.ts` | Candidature par e-mail : modèle, pièces choisies, envoi |
+| `lib/smtp.ts`, `lib/providers.ts` | Boîte du candidat : serveurs, essai, envoi chiffré |
 | `lib/cv.ts`, `lib/pdf.ts` | Contenu du CV et fabrication des PDF |
 | `lib/tailor.ts`, `agent/propose.ts` | Versions adaptées par l'IA |
 | `agent/live.ts` | Vérification en direct : la page est montrée au candidat, ses gestes sont rejoués |
@@ -53,7 +56,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 ## Avant une mise en ligne
 
 - Brancher de vrais sites carrière, avec l'accord des compagnies ou après lecture de leurs conditions d'utilisation.
-- Choisir l'adresse d'envoi des e-mails : la boîte du candidat, ou une adresse de la plateforme.
+- Remplacer les mots de passe d'application par une connexion OAuth (Google, Microsoft).
 - Recevoir les e-mails de confirmation des comptes créés.
 - Remplacer la liste d'offres manuelle par une collecte régulière.
 - Ajouter la réinitialisation du mot de passe, la suppression du compte et le volet RGPD.

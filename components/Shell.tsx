@@ -20,7 +20,7 @@ export function Shell({ userId, at, children }: { userId: string; at: At; childr
   )
 }
 
-export const TestMode = () => <p className="petit gris" style={{ marginBottom: 20 }}><b>Mode test.</b> Les agents s'exercent sur un site carrière et une boîte e-mail fictifs. Aucune compagnie ne reçoit ton dossier.</p>
+export const TestMode = ({ from }: { from?: string | null }) => from ? <p className="note" style={{ marginBottom: 20 }}><span><b>Les e-mails partent pour de vrai</b>, depuis {from}. Les candidatures sur les sites carrière restent en test. <Link href="/offres/boite">Réglages</Link></span></p> : <p className="petit gris" style={{ marginBottom: 20 }}><b>Mode test.</b> Les agents s'exercent sur un site carrière et une boîte e-mail fictifs. Aucune compagnie ne reçoit ton dossier.</p>
 
 export function DossierHead({ at }: { at: 'pieces' | 'profil' | 'cv' }) {
   const tab = (id: typeof at, href: string, label: string) => <Link href={href} aria-current={at === id ? 'page' : undefined}>{label}</Link>
@@ -28,7 +28,7 @@ export function DossierHead({ at }: { at: 'pieces' | 'profil' | 'cv' }) {
   return <><div className="tete"><h1>Ton dossier</h1><p>{intro[at]}</p></div><nav className="segments onglets" aria-label="Dossier">{tab('pieces', '/dossier', 'Pièces')}{tab('profil', '/dossier/profil', 'Profil')}{tab('cv', '/dossier/cv', 'CV et lettre')}</nav></>
 }
 
-export function OffersHead({ at, count }: { at: 'offres' | 'operateurs'; count?: number }) {
-  return <>{at === 'operateurs' && <div className="tete"><h1>Écris à qui tu veux</h1><p>{count} opérateurs dans le monde, et tous ceux que tu ajoutes. Une adresse e-mail suffit.</p></div>}
-    <nav className="segments onglets" aria-label="Offres"><Link href="/offres" aria-current={at === 'offres' ? 'page' : undefined}>Offres suivies</Link><Link href="/offres/operateurs" aria-current={at === 'operateurs' ? 'page' : undefined}>Tous les opérateurs</Link></nav></>
+export function OffersHead({ at, count }: { at: 'offres' | 'operateurs' | 'boite'; count?: number }) {
+  return <>{at === 'boite' && <div className="tete"><h1>Ta boîte e-mail</h1><p>Un opérateur répond plus facilement à une vraie personne.</p></div>}{at === 'operateurs' && <div className="tete"><h1>Écris à qui tu veux</h1><p>{count} opérateurs dans le monde, et tous ceux que tu ajoutes. Une adresse e-mail suffit.</p></div>}
+    <nav className="segments onglets" aria-label="Offres"><Link href="/offres" aria-current={at === 'offres' ? 'page' : undefined}>Offres</Link><Link href="/offres/operateurs" aria-current={at === 'operateurs' ? 'page' : undefined}>Opérateurs</Link><Link href="/offres/boite" aria-current={at === 'boite' ? 'page' : undefined}>Ma boîte</Link></nav></>
 }

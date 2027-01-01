@@ -7,6 +7,8 @@ import { baseMail, cleanMail, isEmail, mailFor, mailLines } from '../lib/mail'
 import { offerById, OFFERS } from '../lib/offers'
 import operators from '../lib/operators.json'
 import { hoursOf, hourWarnings, normalizeProfile } from '../lib/profile'
+import { providerOf } from '../lib/providers'
+import { serverProblem } from '../lib/smtp'
 import { factsToProfile, readMedical } from '../lib/read'
 import { emptyProfile, type Criterion, type Profile } from '../lib/types'
 import { pilot } from './fixture'
@@ -91,4 +93,8 @@ test('heures et minutes : ni arrondi trompeur, ni décimales parasites', () => {
   assert.equal(p.totalHours, 212.5); assert.deepEqual(p.hours.mep, { other: 38.25 }); assert.equal(p.extras.sim, 40)
   const full = { ...p, hours: { ...p.hours, sep: { pic: 70, dual: 104.25 } } }
   assert.deepEqual(hourWarnings(full), []); assert.ok(mailLines(full, 'fr').some(l => l.text.includes('212,5 h de vol au total')))
+})
+test('boîte du candidat : fournisseur reconnu, serveurs internes refusés', async () => {
+  for (const [a, p] of [['a@gmail.com', 'gmail'], ['a@me.com', 'icloud'], ['a@yahoo.co.uk', 'yahoo'], ['a@hotmail.fr', 'outlook'], ['a@orange.fr', 'autre'], ['a@', null]] as const) assert.equal(providerOf(a), p)
+  for (const [h, p] of [['127.0.0.1', 465], ['localhost', 465], ['10.0.0.1', 587], ['smtp.gmail.com', 25]] as const) assert.ok(await serverProblem(h, p), h)
 })

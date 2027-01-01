@@ -8,7 +8,7 @@ import { Live } from './Live'
 import { Sheet, Tile } from './ui'
 import { Upload } from './Upload'
 
-type View = Application & { code: string; airline: string; title: string; url: string; sent: SentMail | null }
+type View = Application & { mail: boolean; code: string; airline: string; title: string; url: string; sent: SentMail | null }
 const STATE: Record<AppStatus, [string, string]> = { queued: ['gris', 'En file'], running: ['actif', 'Agent en cours'], needs_you: ['attente', 'Ta réponse est attendue'], submitted: ['ok', 'Envoyée'], failed: ['ko', 'Bloquée'] }
 const isLive = (a: View) => a.asks[0]?.type === 'live'
 
@@ -20,7 +20,7 @@ function Row({ a, onOpen }: { a: View; onOpen: () => void }) {
   return (
     <li className="rang">
       <Tile code={a.code} />
-      <div className="titre"><b>{a.airline}</b><span className="petit gris">{a.title}</span><span className={`petit ${cls}`}>{label}{a.reference ? `, référence ${a.reference}` : a.status === 'running' && last ? ` : ${last.message}` : ''}</span></div>
+      <div className="titre"><b>{a.airline}</b><span className="petit gris">{a.title}</span><span className={`petit ${cls}`}>{label}{a.status === 'submitted' && !a.real ? ' (essai)' : ''}{a.reference ? `, référence ${a.reference}` : a.status === 'running' && last ? ` : ${last.message}` : ''}</span></div>
       <button className="lien" onClick={onOpen}>Journal<span className="sr"> : {a.airline}</span></button>
       {a.status === 'needs_you' && !isLive(a) && (
         <form className="suite pile" style={{ gap: 12, paddingBlock: 8 }} onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); run(() => answer(a.id, f)) }}>

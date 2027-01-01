@@ -3,9 +3,11 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { closeSession, requireUser, signIn, signUp } from '../lib/auth'
 import { cleanCv, parseCv, type Cv } from '../lib/cv'
-import { addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferCvFile, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
+import { dropMailbox, getMailbox, saveMailbox, setMailboxLive, addContact, addDoc, editProfile, getMails, listContacts, offerFor, removeContact, requestRead, saveMail, createApplication, dropOfferCvFile, dropProposal, getCvs, getLetters, getProposals, pushInput, requestProposal, saveCv, type LiveInput, getProfile, listApplications, listDocs, pickDoc, removeDoc, requeue, requeueAnswered, saveAnswer, saveLetter, saveProfile, setDocKind, settleSubmission } from '../lib/db'
 import { evaluate } from '../lib/eligibility'
 import { cleanMail, isEmail, type Mail } from '../lib/mail'
+import { providerOf, SERVERS } from '../lib/providers'
+import { sendVia, serverProblem, smtpProblem } from '../lib/smtp'
 import { canApply } from '../lib/ready'
 import { READABLE } from '../lib/read'
 import { classify, mergeProfile, pdfText, readCv, sniff } from '../lib/extract'
@@ -97,6 +99,27 @@ export async function addOperator(c: { name: string; code: string; country: stri
   revalidatePath('/', 'layout')
   return null
 }
+/** Relie la boîte du candidat après un essai réussi, envoyé à lui-même et à personne d'autre. */
+export async function linkMailbox(form: FormData): Promise<string | null> {
+  const u = await requireUser(), text = (k: string) => String(form.get(k) ?? '').trim().slice(0, 300)
+  const address = text('address').toLowerCase(), provider = providerOf(address), raw = String(form.get('password') ?? '').slice(0, 300)
+  if (!isEmail(address) || !provider) return "Cette adresse e-mail n'est pas valide."
+  if (provider === 'outlook') return 'Les boîtes Outlook ne sont pas encore prises en charge.'
+  if (!raw.trim()) return 'Il manque le mot de passe.'
+  const known = SERVERS[provider], host = known?.host ?? text('host').toLowerCase(), port = known?.port ?? Number(text('port'))
+  const problem = known ? null : await serverProblem(host, port)
+  if (problem) return problem
+  // Google affiche ses mots de passe d'application avec des espaces, qui n'en font pas partie.
+  const box = { address, host, port, login: known ? address : text('login') || address, password: known ? raw.replace(/\s/g, '') : raw }, p = getProfile(u.id)
+  try { await sendVia(box, { from: { name: `${p.firstName} ${p.lastName}`.trim(), address }, to: address, subject: 'Essai : ta boîte est reliée', body: "Bonjour,\n\nSi tu lis ce message, tes candidatures peuvent partir de cette adresse.\nAucun opérateur n'a reçu d'e-mail. Les envois réels restent coupés tant que tu ne les actives pas.\n\nAuto CV pilote" }) }
+  catch (e) { return smtpProblem(e) }
+  saveMailbox(u.id, box)
+  revalidatePath('/', 'layout')
+  return null
+}
+export async function setRealMail(live: boolean) { const u = await requireUser(); setMailboxLive(u.id, live === true); revalidatePath('/', 'layout') }
+export async function unlinkMailbox() { const u = await requireUser(); dropMailbox(u.id); revalidatePath('/', 'layout') }
+
 export async function dropOperator(offerId: string) { const u = await requireUser(); removeContact(u.id, offerId); revalidatePath('/', 'layout') }
 
 export async function declare(key: string, value: boolean) {
@@ -144,14 +167,17 @@ export async function sendInput(applicationId: string, input: LiveInput) {
 }
 
 /** Le serveur revérifie tout : seules les offres ouvertes, éligibles et complètes partent. */
-export async function apply(offerIds: string[], mandate: boolean) {
+export async function apply(offerIds: string[], mandate: boolean, real: boolean) {
   const u = await requireUser()
   if (!mandate) return
+  // La page affichait un autre mode que le réglage actuel : rien ne part sur un malentendu.
+  const live = !!getMailbox(u.id)?.live
+  if (live !== real) { revalidatePath('/', 'layout'); return 'Le réglage de ta boîte a changé entre-temps. Vérifie, puis renvoie.' }
   const profile = getProfile(u.id), docs = listDocs(u.id), mails = getMails(u.id)
   for (const id of offerIds) {
     const offer = offerFor(u.id, id)
     if (!offer || !canApply(offer, profile, docs, mails)) continue
-    createApplication(u.id, id)
+    createApplication(u.id, id, live && !!offer.email)
     dropProposal(u.id, id)
   }
   revalidatePath('/', 'layout')

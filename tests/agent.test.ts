@@ -11,7 +11,7 @@ import { createTestSite } from '../testsite/server'
 import { pilot } from './fixture'
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-'))
-const { db, addContact, addDoc, claimRead, getProfile, getReads, getSent, offerFor, removeContact, requestRead, saveMail, claimJob, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
+const { db, addContact, addDoc, claimRead, getProfile, getReads, getSent, offerFor, removeContact, requestRead, saveMail, claimJob, dropMailbox, getMailbox, saveMailbox, setMailboxLive, createApplication, listApplications, markSubmitStarted, pushInput, readFrame, recoverJobs, saveCv, takeInputs, requeue, requeueAnswered, saveAnswer, settleSubmission } = await import('../lib/db')
 const { readPiece } = await import('../agent/read')
 const { processJob } = await import('../agent/process')
 const { runApplication } = await import('../agent/run')
@@ -124,6 +124,30 @@ test('e-mail : pièce absente demandée, serveur injoignable sans risque de doub
   saveMail('u', id, { subject: 's', body: 'b', docs: [] }); requeue('u', get(id).id)
   const port = process.env.TESTMAIL_PORT; process.env.TESTMAIL_PORT = '1'; await work(); assert.equal(get(id).status, 'failed')
   process.env.TESTMAIL_PORT = port; assert.ok(requeue('u', get(id).id)); await work(); assert.equal(get(id).status, 'submitted'); assert.equal(box.received.length, 2)
+})
+test('envoi réel : depuis la boîte du candidat, et seulement s’il l’a activé', async () => {
+  const { SMTPServer } = await import('smtp-server'), got: { from: string; to: string[]; raw: string }[] = []
+  const smtp = new SMTPServer({ allowInsecureAuth: true, disabledCommands: ['STARTTLS'],
+    onAuth: (a, _, done) => (a.username === 'moi@boite.example' && a.password === 'secret-app' ? done(null, { user: 'u' }) : done(new Error('non'))),
+    onData(stream, s, done) { let raw = ''; stream.on('data', c => { raw += c }); stream.on('end', () => { got.push({ from: s.envelope.mailFrom ? s.envelope.mailFrom.address : '', to: s.envelope.rcptTo.map(r => r.address), raw }); done() }) } })
+  await new Promise<void>(r => smtp.listen(0, '127.0.0.1', r)); process.env.MAIL_GAP_MS = '1'
+  const own = { address: 'moi@boite.example', host: '127.0.0.1', port: (smtp.server.address() as AddressInfo).port, login: 'moi@boite.example', password: 'secret-app' }, tested = box.received.length
+  const id = addContact('u', { name: 'Réel', code: '', country: 'FR', email: 'vol@reel.example' }); saveMail('u', id, { subject: 's', body: 'b', docs: [] })
+  // Un essai reste un essai, même si les envois réels sont activés avant que l'agent ne le traite.
+  createApplication('u', id); saveMailbox('u', own); assert.equal(getMailbox('u')!.live, false); setMailboxLive('u', true); await work()
+  assert.equal(get(id).status, 'submitted'); assert.equal(got.length, 0); assert.equal(box.received.length, tested + 1)
+  // Un envoi réel dont la boîte est coupée s'arrête, sans partir en test.
+  createApplication('u', id, true); setMailboxLive('u', false); await work()
+  assert.equal(get(id).status, 'needs_you'); assert.ok(get(id).real); assert.equal(got.length, 0); assert.equal(box.received.length, tested + 1)
+  setMailboxLive('u', true); assert.ok(requeue('u', get(id).id)); await work()
+  assert.equal(get(id).status, 'submitted', JSON.stringify(get(id))); assert.equal(got.length, 1); assert.equal(got[0].from, 'moi@boite.example'); assert.deepEqual(got[0].to, ['vol@reel.example']); assert.doesNotMatch(got[0].raw, /Reply-To/)
+  createApplication('u', id, true); await work(); assert.equal(got.length, 1)
+  // Mot de passe refusé : les envois réels se coupent, pour ne pas insister.
+  const other = addContact('u', { name: 'B', code: '', country: '', email: 'c@reel.example' }); saveMail('u', other, { subject: 's', body: 'b', docs: [] })
+  saveMailbox('u', { ...own, password: 'faux' }); setMailboxLive('u', true); createApplication('u', other, true); await work()
+  assert.equal(get(other).status, 'needs_you'); assert.equal(get(other).uncertain, false); assert.equal(getMailbox('u')!.live, false); assert.equal(got.length, 1)
+  assert.ok(!Buffer.from((db().prepare('SELECT secret FROM mailboxes').get() as { secret: Uint8Array }).secret).includes('faux'))
+  dropMailbox('u'); assert.equal(getMailbox('u'), null); await new Promise<void>(r => smtp.close(() => r()))
 })
 test('une photo de carnet est lue et remplit les cases vides', async () => {
   const { createCanvas } = await import('@napi-rs/canvas'), c = createCanvas(1200, 500), x = c.getContext('2d')

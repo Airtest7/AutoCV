@@ -89,18 +89,18 @@ function Row({ o, picked, onPick, onOpen }: { o: OfferView; picked?: boolean; on
   )
 }
 
-export function Offers({ offers, base, ai, have, test }: { have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
+export function Offers({ offers, base, ai, have, test, real }: { real: boolean; have: DocKind[]; offers: OfferView[]; base: Cv | null; ai: boolean; test: ReactNode }) {
   const router = useRouter(), by = (g: OfferView['group']) => offers.filter(o => o.group === g)
   const ready = by('pret'), tracked = ready.filter(o => !o.own), own = ready.filter(o => o.own), missing = by('manque'), no = by('non'), closed = by('fermee'), sent = by('envoyee')
-  const [off, setOff] = useState<string[]>([]), [mandate, setMandate] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(''), [open, setOpen] = useState<string | null>(null)
-  const picked = ready.filter(o => !off.includes(o.id)), fresh = picked.filter(o => !o.cv && !o.proposal), unread = picked.filter(o => o.proposal?.status === 'ready').length, busy = offers.some(working), shown = offers.find(o => o.id === open)
+  const [off, setOff] = useState<string[]>(real ? ready.filter(o => o.email).map(o => o.id) : []), [mandate, setMandate] = useState(false), [pending, start] = useTransition(), [error, setError] = useState(''), [open, setOpen] = useState<string | null>(null)
+  const picked = ready.filter(o => !off.includes(o.id)), letters = real ? picked.filter(o => o.email).length : 0, fresh = picked.filter(o => !o.cv && !o.proposal), unread = picked.filter(o => o.proposal?.status === 'ready').length, busy = offers.some(working), shown = offers.find(o => o.id === open)
   useEffect(() => { if (!busy) return; const t = setInterval(() => router.refresh(), 2500); return () => clearInterval(t) }, [busy, router])
   const pick = (o: OfferView) => <Row key={o.id} o={o} picked={picked.includes(o)} onPick={() => setOff(x => (x.includes(o.id) ? x.filter(i => i !== o.id) : [...x, o.id]))} onOpen={() => setOpen(o.id)} />
   const row = (o: OfferView) => <Row key={o.id} o={o} onOpen={() => setOpen(o.id)} />
   return (
     <>
       <div className="tete"><h1>{tracked.length ? `${plural(tracked.length, 'offre', 'offres')} pour toi` : 'Aucune offre prête'}</h1>
-        <p>{tracked.length ? 'Tu remplis tous les critères. Décoche celles qui ne t’intéressent pas.' : missing.length ? 'Complète les infos ci-dessous pour débloquer tes premières offres.' : sent.length ? 'Tes candidatures sont déjà entre les mains des agents.' : 'Ton profil ne correspond à aucune des offres suivies. Tu peux écrire à n’importe quel opérateur.'}</p></div>
+        <p>{tracked.length ? real ? 'Tu remplis tous les critères. Un e-mail ne part que si tu le coches.' : 'Tu remplis tous les critères. Décoche celles qui ne t’intéressent pas.' : missing.length ? 'Complète les infos ci-dessous pour débloquer tes premières offres.' : sent.length ? 'Tes candidatures sont déjà entre les mains des agents.' : 'Ton profil ne correspond à aucune des offres suivies. Tu peux écrire à n’importe quel opérateur.'}</p></div>
       {test}
       {ready.length > 0 && (ai && base ? fresh.length > 0 && (
         <div className="carte pad ligne" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
@@ -116,10 +116,10 @@ export function Offers({ offers, base, ai, have, test }: { have: DocKind[]; offe
       {shown && <OfferSheet key={`${shown.id}-${shown.proposal?.status}-${!!shown.cv}-${shown.file?.id}-${shown.ownMail}`} have={have} o={shown} base={base} ai={ai} onClose={() => setOpen(null)} />}
       {ready.length > 0 && (
         <div className="action">
-          <label><input type="checkbox" checked={mandate} onChange={e => setMandate(e.target.checked)} /><span>{unread > 0 && <b className="attente">{plural(unread, 'proposition à relire', 'propositions à relire')} : sans ton accord, la version actuelle partira. </b>}J'autorise les agents à créer les comptes à mon nom, accepter les conditions des sites et envoyer mes e-mails et mes pièces. Mon dossier est exact.</span></label>
+          <label><input type="checkbox" checked={mandate} onChange={e => setMandate(e.target.checked)} /><span>{unread > 0 && <b className="attente">{plural(unread, 'proposition à relire', 'propositions à relire')} : sans ton accord, la version actuelle partira. </b>}{letters > 0 && <b>{plural(letters, 'e-mail partira vraiment', 'e-mails partiront vraiment')}. </b>}J'autorise les agents à créer les comptes à mon nom, accepter les conditions des sites et envoyer mes e-mails et mes pièces. Mon dossier est exact.</span></label>
           {error && <span className="ko petit" role="alert">{error}</span>}
           <button className="btn main grand" disabled={!mandate || !picked.length || pending} onClick={() => start(async () => {
-            try { await apply(picked.map(o => o.id), mandate); setError('') } catch (e) { if (String((e as { digest?: string }).digest).startsWith('NEXT_')) throw e; setError("L'envoi n'a pas démarré. Réessaie.") }
+            try { setError((await apply(picked.map(o => o.id), mandate, real)) ?? '') } catch (e) { if (String((e as { digest?: string }).digest).startsWith('NEXT_')) throw e; setError("L'envoi n'a pas démarré. Réessaie.") }
           })}>Envoyer {plural(picked.length, 'candidature', 'candidatures')}</button>
         </div>)}
     </>
