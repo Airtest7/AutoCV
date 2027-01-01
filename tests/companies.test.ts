@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Offer } from '../lib/types'
 import { test } from 'node:test'
 import { readPage } from '../agent/collect'
 import type { Get } from '../lib/ats'
@@ -47,4 +51,12 @@ test('annuaire : adresses probables, vérification et fusion sans doublon', () =
   assert.ok(isHome(page('Kenmore Air flights, charters and our aircraft fleet of seaplanes', 'Kenmore Air'), 'Kenmore Air')); assert.ok(!isHome(page('This domain is for sale: aviation aircraft flights charter kenmore'), 'Kenmore Air')); assert.ok(!isHome(page('Kenmore washing machines'), 'Kenmore Air'))
   const all = mergeCompanies([{ name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs' }], [{ name: 'Aegean', code: '', country: 'GR', site: 'https://a.test/' }, { name: 'Autre nom', code: 'AEE', country: 'GR', email: 'hr@a.test', ask: 0 }, { name: 'Nouvelle', code: '', country: 'FR' }])
   assert.equal(all.length, 2); assert.deepEqual(all[0], { name: 'Aegean Airlines', code: 'AEE', country: 'GR', url: 'https://a.test/jobs', site: 'https://a.test/', email: 'hr@a.test', ask: 0 }); assert.equal(companyKey(all[0]), 'aegean|GR')
+})
+test('relevé importé : les fausses annonces restent dehors, une annonce disparue s’efface, un relevé déjà chargé ne revient pas', async () => {
+  process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'autocv-')); const { importRecord, listPostings, directory } = await import('../lib/db')
+  const offer = (id: string, title: string): Offer => ({ id, code: 'AAA', airline: 'Exemple', title, titleEn: title, place: '', country: 'FR', url: 'https://a.test/' + id, checkedAt: '2027-01-01', status: 'ouverte', criteria: [], documents: [], live: { seat: 'fo', sure: true } }), put = (at: string, ids: [string, string][]) => importRecord({ at, companies: [{ name: 'Exemple', code: 'AAA', country: 'FR', site: 'https://a.test/' }], sources: [{ key: 's', name: 'Exemple', at, found: ids.length, error: null }], postings: ids.map(([i, t]) => ({ source: 's', offer: offer(i, t) })) })
+  const now = Date.now(), at = (m: number) => new Date(now + m * 60_000).toISOString()
+  assert.equal(put(at(-2), [['un', 'First Officer'], ['deux', 'Captain A320'], ['faux', 'Pilot Q&A']]), 2); assert.deepEqual(listPostings().map(o => o.id).sort(), ['deux', 'un'])
+  assert.equal(put(at(-1), [['deux', 'Captain A320']]), 1); assert.deepEqual(listPostings().map(o => o.id), ['deux']); assert.equal(put(at(-1), [['un', 'First Officer']]), 0)
+  assert.ok(directory().some(c => c.name === 'Exemple' && c.site === 'https://a.test/'))
 })

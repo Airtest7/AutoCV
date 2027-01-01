@@ -9,6 +9,7 @@ import type { Cv } from './cv'
 import { countryName } from './geo'
 import type { Mail } from './mail'
 import { offerById } from './offers'
+import { isPilotJob } from './posting'
 import type { Proposal } from './tailor'
 import { providerOf, SERVERS } from './providers'
 import { normalizeProfile } from './profile'
@@ -126,9 +127,14 @@ export function importRecord(r: { at: string; postings: { source: string; offer:
   const done = db().prepare("SELECT checked_at FROM sources WHERE key = 'releve'").get() as Row | undefined; if (done && done.checked_at >= r.at) return 0
   saveCompanies(r.companies)
   const put = db().prepare('INSERT INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET body = excluded.body, last_seen = excluded.last_seen, gone = 0')
-  db().exec('BEGIN'); for (const { source, offer } of r.postings) put.run(offer.id, source, JSON.stringify(offer), r.at, r.at); db().exec('COMMIT')
+  const list = r.postings.filter(p => p.offer.live?.open || isPilotJob(p.offer.titleEn || p.offer.title)), read = new Set(r.sources.filter(s => !s.error).map(s => s.key)), here = new Set(list.map(p => p.offer.id))
+  db().exec('BEGIN')
+  // Une annonce que ce relevé n'a plus trouvée, sur une source qu'il a bien lue, a disparu.
+  for (const o of db().prepare('SELECT id, source FROM postings WHERE gone = 0 AND last_seen < ?').all(r.at) as Row[]) if (read.has(o.source) && !here.has(o.id)) db().prepare('UPDATE postings SET gone = 1 WHERE id = ?').run(o.id)
+  for (const { source, offer } of list) put.run(offer.id, source, JSON.stringify(offer), r.at, r.at)
+  db().exec('COMMIT')
   for (const s of r.sources) noteSource(s.key, s.name, s.found, s.error, s.at)
-  noteSource('releve', 'releve', r.postings.length, null, r.at); return r.postings.length
+  noteSource('releve', 'releve', list.length, null, r.at); return list.length
 }
 /** Dernier passage complet du collecteur. */
 export const lastCollect = () => ((db().prepare("SELECT checked_at FROM sources WHERE key = 'collecte'").get() as Row | undefined)?.checked_at as string | undefined) ?? null
