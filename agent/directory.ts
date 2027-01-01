@@ -1,5 +1,5 @@
 import { resolve4 } from 'node:dns/promises'
-import { guesses, isHome, isService, mergeCompanies, type Company } from '../lib/contacts'
+import { askOf, guesses, isHome, isService, mergeCompanies, type Company } from '../lib/contacts'
 import { directory, listSources, noteSource, saveCompanies } from '../lib/db'
 import { pdfRead } from '../lib/extract'
 import { brand, caa, cato, dgac, faa, sheet, WIKIDATA, wikidata, type Listed } from '../lib/lists'
@@ -54,7 +54,7 @@ export async function refreshDirectory(log: (s: string) => void = () => {}) {
     try {
       const list = (await within(120_000, read())).filter(c => c.name.length > 1 && c.name.length < 80); if (!list.length) throw new Error('liste vide ou illisible')
       const before = directory(), known = new Set(before.map(c => JSON.stringify(c)))
-      const fresh = mergeCompanies(before, list.map(c => ({ code: '', ...c, name: c.name === c.name.toUpperCase() ? brand(c.name) : c.name, email: c.email && isService(c.email) ? c.email.toLowerCase() : undefined, ...(c.email && { ask: 2 as const }) }))).filter(c => !known.has(JSON.stringify(c)))
+      const fresh = mergeCompanies(before, list.map(c => ({ code: '', ...c, name: c.name === c.name.toUpperCase() ? brand(c.name) : c.name, email: c.email && isService(c.email) ? c.email.toLowerCase() : undefined, ...(c.email && { ask: askOf(c.email) }) }))).filter(c => !known.has(JSON.stringify(c)))
       saveCompanies(fresh); noteSource(key, name, list.length, null); log(`${name} : ${list.length} compagnies, ${fresh.length} nouvelles ou complétées`)
     } catch (e) { noteSource(key, name, 0, (e as Error).message.slice(0, 120)); log(`${name} : ${(e as Error).message}`) }
   }))

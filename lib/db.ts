@@ -108,6 +108,7 @@ export function savePostings(source: string, name: string, offers: Offer[], part
     noteSource(source, name, offers.length, null, at); db().exec('COMMIT')
   } catch (e) { db().exec('ROLLBACK'); throw e }
 }
+export function prunePostings(keep: (o: Offer) => boolean) { const gone = db().prepare('UPDATE postings SET gone = 1 WHERE id = ?'); for (const r of db().prepare('SELECT id, body FROM postings WHERE gone = 0').all() as Row[]) if (!keep(JSON.parse(r.body))) gone.run(r.id) }
 export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }
 export const listSources = () => (db().prepare('SELECT * FROM sources ORDER BY found DESC, name').all() as Row[]).map(r => ({ key: r.key as string, name: r.name as string, at: r.checked_at as string, found: r.found as number, error: r.error as string | null }))
 // Annuaire des compagnies, complété par l'agent : listes officielles, puis site, page de recrutement et adresse relevés sur place.

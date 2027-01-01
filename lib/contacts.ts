@@ -20,8 +20,15 @@ const TOOL = /(?:example|domain|email|yourdomain|sentry|wixpress|godaddy|squares
 const MAIL = /[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9-]+\.)+[a-z]{2,10}/gi
 // Ces adresses servent à signaler un handicap ou une fraude, pas à postuler.
 const NOT_FOR_CV = /accommodat|disabilit|accessib|fraud|scam|phish|unsolicited|do not (?:send|accept|reply)|not accept|privacy|data protection|gdpr|rgpd|datenschutz/
+const ONLINE = /(?:only|exclusively) (?:for|accept\w*) (?:questions|enquir|inquir|online)|applications? (?:must|should|can only|are only) (?:be )?(?:made|submitted|accepted) (?:online|through|via)|apply online only|do not (?:use|send) this (?:email|address)|technical (?:issue|problem|difficult|support|assistance)/
 const QUESTIONS = /question|enquir|inquir|quer(?:y|ies)|assistance|need help|trouble|technical|pregunta|domande|fragen|renseignement/
 
+/** Une adresse au nom du recrutement reçoit les candidatures, sauf si la page dit de passer par son site. */
+export const askOf = (email: string, near = ''): Address['ask'] => {
+  const user = low(email).split('@')[0]; if (!HIRING.test(user)) return 2
+  if (ONLINE.test(near)) return 1
+  return !/pilot|recru|career|job|cv|resume|selezion|selecc|bewerb|hiring|apply|candidat/.test(user) && QUESTIONS.test(near) && !/\b(?:cv|resume|curriculum|apply|application|candidature|bewerb)/.test(near) ? 1 : 0
+}
 /** Adresse de service ou non, d'après ce qui précède l'arobase. */
 export const isService = (email: string) => { const user = low(email).split('@')[0]; return HIRING.test(user) || GENERAL.test(user) }
 /** Adresses de service publiées sur une page, la meilleure d'abord. */
@@ -36,7 +43,7 @@ export function emailsIn(html: string, url: string): Address[] {
     // Une adresse d'un autre domaine n'est retenue que si elle sert clairement à recruter.
     if (!own && !hiring) return
     if (NOT_FOR_CV.test(near)) return
-    const ask = hiring ? (QUESTIONS.test(near) && !/\b(?:cv|resume|curriculum|apply|application|candidature|bewerb)/.test(near) ? 1 : 0) : 2, old = out.get(email)
+    const ask = hiring ? (HIRING.test(user) ? askOf(email, near) : 0) : 2, old = out.get(email)
     if (!old || ask < old.ask) out.set(email, { email, ask })
   }
   for (const m of text.matchAll(MAIL)) add(m[0].replace(/\.$/, ''), text.slice(Math.max(0, m.index - 160), m.index + m[0].length) + text.slice(m.index + m[0].length).split('\n')[0].slice(0, 80))
@@ -52,6 +59,7 @@ const SHUT = /no (?:current(?:ly)? |open |available |pilot |job )*(?:vacanc|open
 /** La page recrute-t-elle des pilotes en continu, sans annonce datée ? « ferme » quand elle dit le contraire. */
 export function openCall(html: string, url: string): 'ouvert' | 'ferme' | null {
   const body = low(plainText(html)), heads = low([...html.matchAll(/<(?:title|h[1-3])\b[^>]*>([\s\S]*?)<\/(?:title|h[1-3])>/gi)].map(m => plainText(m[1])).join('\n'))
+  const path = low(new URL(url).pathname); if (path.length < 2 || /cabin-?crew|cabin-?attendant|helico|calc|enroll|academy|flight-?school|(?:^|[-_/])news/.test(path)) return null
   const named = CREW.test(heads) || /pilot|flight-?crew|cockpit/.test(low(new URL(url).pathname)); if (!named || body.length < 250 || !INVITES.test(body)) return null
   // Le mot doit revenir dans le texte : un menu qui cite « Pilotes » ne suffit pas.
   if ((body.match(new RegExp(CREW, 'g')) ?? []).length < 3 || !/licen[cs]|hours|heures|stunden|horas|ore di volo|rating|qualification|medical|requirement|requisit|voraussetzung|experience/.test(body)) return null

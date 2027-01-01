@@ -1,7 +1,7 @@
 import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
 import { better, emailsIn, openCall, type Address } from '../lib/contacts'
-import { directory, lastCollect, listSources, noteSource, saveCompanies, savePostings } from '../lib/db'
+import { directory, lastCollect, listSources, noteSource, prunePostings, saveCompanies, savePostings } from '../lib/db'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
 import type { Offer } from '../lib/types'
@@ -15,7 +15,9 @@ const AD = /requirement|qualification|minimum|licen[cs]e|hours|heures|experience
 // Pages de présentation : elles parlent de pilotes sans proposer de poste.
 const TALK = /^(?:our |the |for |meet |become |why |life |being |all )|\b(?:login|portal|academy|training|stories|story|faq|benefits|pay|salary|news|blog|interview with|a day in|lounge|shop|resources|uniform|union|career path|pathway info|guide|how to|what|who|handbook|memory|retire|school|program overview|learn more|read more|requirements|mentor|application status)\b/i
 const BARE = /^(?:pilots?|pilotes?|captains?|piloten|piloti|pilotos|pilot careers?|pilot jobs?|careers? pilots?|pilot (?:opportunities|recruitment|vacancies|positions|openings|hiring)|recrutement pilotes?|flight crew)$/i
-const SKIP_URL = /\/(?:news|blog|press|media|article|stories|story|events?|investors?|privacy|cookie|terms|login|signin)(?:[/-]|$)|\.(?:pdf|docx?|jpe?g|png|zip)(?:$|\?)|facebook|twitter|instagram|linkedin|youtube|indeed|glassdoor|x\.com|whatsapp|t\.me/i
+/** Titre d'une page qui porte sur un seul poste : une fonction et un avion, ou une fonction seule bien nommée. */
+const PRECISE = /^(?:type[- ]rated |non[- ]type[- ]rated |experienced |direct[- ]entry )*(?:first officers?|captains?|co-?pilots?|commandants?|copilotes?)\b/i
+const SKIP_URL = /milesandbonus|loyalty|frequent-?fl[iy]er|\/(?:enroll?|membership)(?:[/?]|$)|\/(?:news|blog|press|media|article|stories|story|events?|investors?|privacy|cookie|terms|login|signin)(?:[/-]|$)|\.(?:pdf|docx?|jpe?g|png|zip)(?:$|\?)|facebook|twitter|instagram|linkedin|youtube|indeed|glassdoor|x\.com|whatsapp|t\.me/i
 const MORE = /pilot|flight[- ]?(?:crew|deck|ops|operations)|vacanc|open(?:ing|[- ]position)|current (?:jobs|opportunit)|job (?:search|board|list|opening|offer)|search (?:jobs|all)|(?:see|view|all|our|open) (?:jobs|positions|roles|vacanc)|^jobs?$|^careers?$|offres|stellen|nos postes|join us|apply/i
 
 // Liens qui mènent au recrutement ou aux adresses, dans les langues des compagnies.
@@ -76,8 +78,9 @@ export async function readPage(start: string, who: Who, browser: Browser | null,
       for (const x of structured(f.body, f.url)) if (isPilotJob(x.title)) add(x)
       const all = links(f.body, f.url).filter(l => !SKIP_URL.test(l.url) && l.url.split('#')[0] !== f.url.split('#')[0])
       if (role === 'careers') {
+        const before = leads.size + more.size
         for (const l of all) { const board = atsOf(l.url); if (board && board.ats !== 'page') continue; if (isPilotJob(l.text) && !TALK.test(l.text) && !BARE.test(l.text.trim()) && !leads.has(l.url)) leads.set(l.url, { title: l.text, url: l.url }) }
-        const call = openCall(f.body, f.url), rank = call === 'ouvert' ? 3 : call ? 2 : /pilot|flight-?crew|cockpit/i.test(f.url) ? 2 : 1
+        const call = openCall(f.body, f.url), rank = leads.size + more.size > before ? 4 : call === 'ouvert' ? 3 : call ? 2 : /pilot|flight-?crew|cockpit/i.test(f.url) ? 2 : 1
         if (call === 'ouvert') calls.push({ url: f.url, body: f.body })
         careers.push({ url: f.url, rank })
       }
@@ -113,8 +116,8 @@ export async function readPage(start: string, who: Who, browser: Browser | null,
   }
   mails.sort(better); careers.sort((a, b) => b.rank - a.rank)
   // Pas d'annonce datée, mais une page qui recrute des pilotes en continu : c'est une offre aussi.
-  const call = !offers.length && calls.at(-1), to = call ? emailsIn(call.body, call.url).find(m => m.ask === 0) : undefined, o = call && toOffer({ title: 'Pilot, open application', url: call.url, text: call.body }, who, today)
-  if (o) offers.push({ ...o, title: 'Pilote, candidature ouverte', country: who.country || o.country, live: { ...o.live!, seat: 'pilot', open: true }, ...(to && { email: to.email }) })
+  const call = !offers.length && calls.at(-1), named = call ? [...call.body.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/gi)].map(m => plainText(m[1]).replace(/\n/g, ' ')).find(h => h.length < 90 && PRECISE.test(h) && isPilotJob(h) && !TALK.test(h)) : undefined, to = call ? emailsIn(call.body, call.url).find(m => m.ask === 0) : undefined, o = call && toOffer({ title: named ?? 'Pilot, open application', url: call.url, text: call.body }, who, today)
+  if (o) offers.push({ ...o, country: who.country || o.country, ...(!named && { title: 'Pilote, candidature ouverte', live: { ...o.live!, seat: 'pilot' as const, open: true } }), ...(to && { email: to.email }) })
   return { offers: merge(offers), more: [...more.values()], partial: partial as boolean, contact: { ...(careers[0] && { url: careers[0].url }), ...(mails[0] && { email: mails[0].email, ask: mails[0].ask }) } }
 }
 
@@ -124,6 +127,8 @@ export type Report = { sources: number; failed: number; offers: number; emails: 
 /** Fait le tour de toutes les sources. Une source en panne garde ses offres précédentes. */
 export async function collect(browser: Browser | null, opt: { limit?: number; only?: RegExp; width?: number; log?: (s: string) => void } = {}): Promise<Report> {
   const today = new Date().toISOString().slice(0, 10), report: Report = { sources: 0, failed: 0, offers: 0, emails: 0, found: [] }, seen = new Set<string>()
+  // Un tri plus strict s'applique aussi à ce qui a été relevé avant lui.
+  prunePostings(o => !!o.live?.open || isPilotJob(o.titleEn || o.title))
   const queue: { s: Source; who: Who }[] = [], push = (s: Source, who: Who) => { const k = keyOf(s); if (!seen.has(k)) { seen.add(k); queue.push({ s, who }) } }
   const companies = directory(), homes = new Set<string>(); known.clear(); for (const c of companies) known.set(plain(c.name), c)
   for (const [ats, id, name, country] of fixed as [Ats, string, string, string][]) push({ ats, id }, employer(name, country))
@@ -133,7 +138,7 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
     if (c.site && (!c.url || !c.email)) { const s: Source = { ats: 'page', id: c.site }; homes.add(keyOf(s)); push(s, { ...who, home: true }) }
   }
   // Un passage interrompu (ordinateur en veille) reprend là où il s'était arrêté.
-  const read = new Set(opt.only ? [] : listSources().filter(x => Date.now() - Date.parse(x.at) < (homes.has(x.key) ? WEEK : x.error ? 0 : RESUME)).map(x => x.key))
+  const read = new Set(opt.only ? [] : listSources().filter(x => Date.now() - Date.parse(x.at) < (x.error ? (/robots|HTTP 40[134]/.test(x.error) ? 2 * EVERY : 0) : homes.has(x.key) ? WEEK : RESUME)).map(x => x.key))
   const work = queue.filter(q => !read.has(keyOf(q.s))).filter(q => !opt.only || opt.only.test(`${keyOf(q.s)} ${q.who.name}`)).slice(0, opt.limit); queue.length = 0; queue.push(...work)
   let at = 0, busy = 0
   const one = async () => {

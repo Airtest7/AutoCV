@@ -21,7 +21,9 @@ test('adresses : le recrutement dâ€™abord, jamais une personne ni une adresse dâ
   const at = 'https://www.exemple-air.com/careers'
   const html = page('<p>Send your CV to <a href="mailto:pilotjobs@exemple-air.com">pilotjobs@exemple-air.com</a></p><p>jean.dupont@exemple-air.com</p><p>Info: info@exemple-air.com</p><p>If you need an accommodation because of a disability, write to hr@exemple-air.com</p><p>press@exemple-air.com sales@exemple-air.com</p>')
   assert.deepEqual(emailsIn(html, at), [{ email: 'pilotjobs@exemple-air.com', ask: 0 }, { email: 'info@exemple-air.com', ask: 2 }])
-  assert.deepEqual(emailsIn(page('<p>Questions? careers@exemple-air.com</p>'), at), [{ email: 'careers@exemple-air.com', ask: 1 }])
+  assert.deepEqual(emailsIn(page('<p>Questions? careers@exemple-air.com</p>'), at), [{ email: 'careers@exemple-air.com', ask: 0 }])
+  assert.deepEqual(emailsIn(page('<p>Questions? hr@exemple-air.com</p>'), at), [{ email: 'hr@exemple-air.com', ask: 1 }])
+  assert.deepEqual(emailsIn(page('<p>Applications must be submitted online. careers@exemple-air.com</p>'), at), [{ email: 'careers@exemple-air.com', ask: 1 }])
   assert.deepEqual(emailsIn(page('<p>contact@agence-web.com</p><a href="mailto:recrutement@groupe.fr">Postuler</a>'), at), [{ email: 'recrutement@groupe.fr', ask: 0 }])
 })
 const AEGEAN = page('<h1>Pilots</h1><p>Our pilots fly the Airbus A320 family. We are looking for First Officers. Pilots join our team in Athens.</p><ul><li>Valid EASA CPL licence with MEIR</li><li>ATPL theory</li><li>MCC</li><li>Class 1 medical</li><li>English level 4</li><li>Minimum 200 hours total flight time</li></ul><p>To apply, submit your application form online. Our pilots enjoy a modern fleet and many benefits across the network.</p>', 'Pilots')
