@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
-import { dropSeed, lastCollect, noteSource, savePostings } from '../lib/db'
+import { dropSeed, lastCollect, listSources, noteSource, savePostings } from '../lib/db'
 import operators from '../lib/operators.json'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
@@ -143,6 +143,7 @@ async function readPage(start: string, who: Who, browser: Browser | null, today:
   return { offers: merge(offers), more: [...more.values()] }
 }
 
+const RESUME = 6 * 3_600_000
 export type Report = { sources: number; failed: number; offers: number; found: { key: string; name: string; n: number; error?: string }[] }
 /** Fait le tour de toutes les sources. Une source en panne garde ses offres précédentes. */
 export async function collect(browser: Browser | null, opt: { limit?: number; only?: RegExp; log?: (s: string) => void } = {}): Promise<Report> {
@@ -150,7 +151,9 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
   const queue: { s: Source; who: Who }[] = [], push = (s: Source, who: Who) => { const k = keyOf(s); if (!seen.has(k)) { seen.add(k); queue.push({ s, who }) } }
   for (const [ats, id, name, country] of fixed as [Ats, string, string, string][]) push({ ats, id }, employer(name, country))
   for (const [name, code, country, url] of operators as [string, string, string, string?][]) if (url) push(atsOf(url) ?? { ats: 'page', id: url }, { name, code: code || initials(name), country })
-  const work = queue.filter(q => !opt.only || opt.only.test(`${keyOf(q.s)} ${q.who.name}`)).slice(0, opt.limit); queue.length = 0; queue.push(...work)
+  // Un passage interrompu (ordinateur en veille) reprend là où il s'était arrêté.
+  const read = new Set(opt.only ? [] : listSources().filter(x => !x.error && Date.now() - Date.parse(x.at) < RESUME).map(x => x.key))
+  const work = queue.filter(q => !read.has(keyOf(q.s))).filter(q => !opt.only || opt.only.test(`${keyOf(q.s)} ${q.who.name}`)).slice(0, opt.limit); queue.length = 0; queue.push(...work)
   let at = 0, busy = 0
   const one = async () => {
     for (;;) {
@@ -158,7 +161,7 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
       const { s, who } = queue[at++], key = keyOf(s); busy++
       try {
         const r = await Promise.race([readBoard(s, who, browser, today), wait(180_000).then(() => { throw new Error('trop long') })])
-        savePostings(key, who.name, r.offers); for (const m of r.more) push(m, who)
+        savePostings(key, who.name, r.offers); if (r.more.length) { const end = queue.splice(at); for (const m of r.more) if (!read.has(keyOf(m))) push(m, who); queue.push(...end) }
         report.offers += r.offers.length; report.found.push({ key, name: who.name, n: r.offers.length })
       } catch (e) { const cause = ((e as Error).cause as { code?: string; message?: string } | undefined), error = `${(e as Error).message}${cause ? ` (${cause.code ?? cause.message})` : ''}`.slice(0, 120); noteSource(key, who.name, 0, error); report.failed++; report.found.push({ key, name: who.name, n: 0, error }) }
       busy--; report.sources++; if (opt.log && report.sources % 20 === 0) opt.log(`${report.sources}/${queue.length} sources, ${report.offers} offres`)
