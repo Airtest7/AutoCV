@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import collected from './collected.json'
 import { dataDir, decrypt, encrypt, sitePassword } from './crypto'
 import type { Cv } from './cv'
 import { countryName } from './geo'
@@ -42,6 +43,12 @@ export function db() {
   // « real » dit si un e-mail part chez l'opérateur. Fixé à la création : une candidature d'essai ne devient jamais réelle toute seule.
   // « lang » dit à qui va une lettre déposée en fichier : compagnies françaises, autres, ou les deux si on ne sait pas.
   for (const column of ['applications ADD COLUMN real INTEGER NOT NULL DEFAULT 0', 'documents ADD COLUMN lang TEXT']) try { handle.exec(`ALTER TABLE ${column}`) } catch (e) { if (!/duplicate column/.test((e as Error).message)) throw e }
+  // À la première ouverture, le site montre les annonces du dernier relevé livré avec le code, en attendant le sien.
+  const { at, offers } = collected as unknown as { at: string; offers: Offer[] }
+  if (offers.length && !(handle.prepare('SELECT 1 FROM postings LIMIT 1').get())) {
+    const put = handle.prepare('INSERT OR IGNORE INTO postings (id, source, body, first_seen, last_seen) VALUES (?,?,?,?,?)')
+    handle.exec('BEGIN'); for (const o of offers) put.run(o.id, 'releve', JSON.stringify(o), at, at); handle.exec('COMMIT')
+  }
   return handle
 }
 const now = () => new Date().toISOString()
@@ -104,8 +111,10 @@ export function savePostings(source: string, name: string, offers: Offer[], at =
 }
 export const noteSource = (key: string, name: string, found: number, error: string | null, at = now()) => { db().prepare('INSERT INTO sources VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name = excluded.name, checked_at = excluded.checked_at, found = excluded.found, error = excluded.error').run(key, name, at, found, error) }
 export const listSources = () => (db().prepare('SELECT * FROM sources ORDER BY found DESC, name').all() as Row[]).map(r => ({ key: r.key as string, name: r.name as string, at: r.checked_at as string, found: r.found as number, error: r.error as string | null }))
+/** Après un passage complet, le relevé livré avec le code a fait son temps. */
+export const dropSeed = () => { db().prepare("UPDATE postings SET gone = 1 WHERE source = 'releve'").run() }
 /** Dernier passage complet du collecteur. */
-export const lastCollect = () => ((db().prepare("SELECT checked_at FROM sources WHERE key = 'collecte'").get() as Row | undefined)?.checked_at as string | undefined) ?? null
+export const lastCollect = () => ((db().prepare("SELECT checked_at FROM sources WHERE key = 'collecte'").get() as Row | undefined)?.checked_at as string | undefined) ?? ((collected as { at: string }).at || null)
 
 // E-mails : offer_id '' contient le modèle français, 'en' le modèle anglais.
 export const getMails = (userId: string): Record<string, Mail> =>

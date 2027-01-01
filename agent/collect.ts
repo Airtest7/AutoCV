@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { atsOf, boardsIn, detail, keyOf, links, READERS, structured, type Ats, type Fetched, type Found, type Get, type Lead, type Source } from '../lib/ats'
-import { lastCollect, noteSource, savePostings } from '../lib/db'
+import { dropSeed, lastCollect, noteSource, savePostings } from '../lib/db'
 import operators from '../lib/operators.json'
 import { isPilotJob, plainText, readCriteria, toOffer, type Employer, type Raw } from '../lib/posting'
 import fixed from '../lib/sources.json'
@@ -165,7 +165,8 @@ export async function collect(browser: Browser | null, opt: { limit?: number; on
     }
   }
   await Promise.all(Array.from({ length: 10 }, one))
-  noteSource('collecte', 'collecte', report.offers, null); return report
+  if (!opt.only && !opt.limit && report.offers) { dropSeed(); noteSource('collecte', 'collecte', report.offers, null) }
+  return report
 }
 
 let running = false

@@ -17,6 +17,8 @@ Ouvre http://localhost:3000. La commande lance trois programmes : le site, l'age
 
 **Boîte du candidat.** Gmail, iCloud et Yahoo demandent un mot de passe d'application. Les autres fournisseurs se règlent à la main (serveur SMTP, port 465 ou 587). Outlook, Hotmail et Live ne sont pas pris en charge : Microsoft exige OAuth.
 
+**Offres en ligne.** L'agent cherche les annonces de pilote deux fois par jour : systèmes de recrutement connus (`lib/sources.json`), services publics de l'emploi et pages de recrutement de l'annuaire. Il lit des pages publiques, à un rythme lent, respecte `robots.txt` et ne garde que le titre, le lieu, le lien et les critères. Une annonce qui disparaît est retirée. `npm run collect` lance une recherche tout de suite, `COLLECT=0` la coupe. Les critères sont lus par des règles : l'écran invite à vérifier l'annonce.
+
 **Lecture automatique.** Un CV, un carnet ou un certificat médical lisible remplit le profil. La lecture (texte du PDF, sinon OCR) se fait sur la machine. Une valeur saisie par le candidat n'est jamais remplacée. Le lecteur comprend les tableaux et les libellés français, EASA et FAA. Les heures sur une qualification de type remplissent seules CS-25, jet, turbine et équipage. Un carnet manuscrit demande l'IA, donc une clé.
 
 **Langues.** L'interface existe en français et en anglais. Chaque texte s'écrit `t('français', 'English')` ; les libellés partagés sont traduits dans `lib/en.ts`, et un test vérifie qu'il n'en manque pas.
@@ -31,6 +33,9 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 | --- | --- |
 | `app`, `components` | Pages et interface |
 | `lib/offers.ts` | Offres et critères, avec la page officielle et la date de relevé |
+| `agent/collect.ts`, `lib/ats.ts`, `lib/posting.ts` | Recherche des annonces en ligne, lecteurs par système de recrutement, lecture des critères |
+| `lib/sources.json`, `lib/collected.json` | Listes d'offres connues, et dernier relevé livré avec le code |
+| `lib/catalog.ts` | Toutes les offres réunies, et les questions qui en débloquent le plus |
 | `lib/operators.json` | Annuaire de 845 opérateurs, établi à partir d'OpenTravelData (CC BY 4.0) et de recherches : nom, code, pays, page de recrutement (379), e-mail (26), et 1 si l'adresse ne sert qu'aux questions. Il dit qui existe, pas qui recrute |
 | `lib/eligibility.ts` | Moteur d'éligibilité |
 | `lib/checklist.ts` | Liste guidée des pièces, et celles qui manquent à une offre |
@@ -63,5 +68,5 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run build`. Les réglag
 - Brancher de vrais sites carrière, avec l'accord des compagnies ou après lecture de leurs conditions d'utilisation.
 - Remplacer les mots de passe d'application par une connexion OAuth (Google, Microsoft).
 - Recevoir les e-mails de confirmation des comptes créés.
-- Remplacer la liste d'offres manuelle par une collecte régulière.
+- Vérifier les conditions d'utilisation des sites lus par le collecteur, et le faire tourner une seule fois pour tous les candidats.
 - Ajouter la réinitialisation du mot de passe, la suppression du compte et le volet RGPD.
